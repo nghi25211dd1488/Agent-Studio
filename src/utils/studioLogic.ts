@@ -1,31 +1,65 @@
-import type { Dispatch, Job, JobStatus, RoleKey } from '../types/studio';
+import type {
+  AgentPresence,
+  AgentQuestion,
+  ApprovalRequest,
+  Dispatch,
+  Job,
+  JobStatus,
+  PolicyViolation,
+  ResourceProvider,
+  RoleKey,
+} from '../types/studio';
 
 export interface StudioStats {
+  queued: number;
   running: number;
+  waitingQa: number;
+  pausedForInput: number;
   waitingUser: number;
   done: number;
   total: number;
 }
 
 export interface GroupedJobs {
-  waiting_user: Job[];
+  queued: Job[];
   running: Job[];
+  waiting_qa: Job[];
+  paused_for_input: Job[];
+  waiting_user: Job[];
   done: Job[];
 }
 
+export const ALL_JOB_STATUSES: JobStatus[] = [
+  'queued',
+  'running',
+  'waiting_qa',
+  'paused_for_input',
+  'waiting_user',
+  'done',
+];
+
 export function computeStudioStats(jobs: readonly Job[]): StudioStats {
+  let queued = 0;
   let running = 0;
+  let waitingQa = 0;
+  let pausedForInput = 0;
   let waitingUser = 0;
   let done = 0;
 
   for (const job of jobs) {
-    if (job.status === 'running') running += 1;
+    if (job.status === 'queued') queued += 1;
+    else if (job.status === 'running') running += 1;
+    else if (job.status === 'waiting_qa') waitingQa += 1;
+    else if (job.status === 'paused_for_input') pausedForInput += 1;
     else if (job.status === 'waiting_user') waitingUser += 1;
     else if (job.status === 'done') done += 1;
   }
 
   return {
+    queued,
     running,
+    waitingQa,
+    pausedForInput,
     waitingUser,
     done,
     total: jobs.length,
@@ -34,8 +68,11 @@ export function computeStudioStats(jobs: readonly Job[]): StudioStats {
 
 export function groupJobsByStatus(jobs: readonly Job[]): GroupedJobs {
   const grouped: GroupedJobs = {
-    waiting_user: [],
+    queued: [],
     running: [],
+    waiting_qa: [],
+    paused_for_input: [],
+    waiting_user: [],
     done: [],
   };
 
@@ -50,12 +87,16 @@ export function getDeskCurrentJob(
   jobs: readonly Job[],
   roleKey: RoleKey
 ): Job | null {
-  const runningForSeat = jobs.filter(
-    (job) => job.roleKey === roleKey && job.status === 'running'
+  const activeForSeat = jobs.filter(
+    (job) =>
+      job.roleKey === roleKey &&
+      (job.status === 'running' ||
+        job.status === 'waiting_qa' ||
+        job.status === 'paused_for_input')
   );
-  if (runningForSeat.length === 0) return null;
+  if (activeForSeat.length === 0) return null;
 
-  return runningForSeat.reduce((latest, current) =>
+  return activeForSeat.reduce((latest, current) =>
     current.updatedAt > latest.updatedAt ? current : latest
   );
 }
@@ -65,7 +106,9 @@ export function getDeskWaitingJob(
   roleKey: RoleKey
 ): Job | null {
   const waitingForSeat = jobs.filter(
-    (job) => job.roleKey === roleKey && job.status === 'waiting_user'
+    (job) =>
+      job.roleKey === roleKey &&
+      (job.status === 'waiting_user' || job.status === 'queued')
   );
   if (waitingForSeat.length === 0) return null;
 
@@ -120,6 +163,9 @@ export function removeDispatchById(
   return dispatches.filter((item) => item.id !== id);
 }
 
+/**
+ * In Backend V2 (Section 5), promoting a brief from Khu D places the new Job into `queued` status.
+ */
 export function promoteDispatchRecord(
   dispatches: readonly Dispatch[],
   jobs: readonly Job[],
@@ -140,13 +186,21 @@ export function promoteDispatchRecord(
     id: newJobId ?? `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     slug: slugifyVietnamese(target.brief) || 'viec-moi',
     title: target.brief,
-    detail: 'Nâng từ quầy tiếp nhận brief sang bảng điều phối sản xuất.',
+    detail: 'Nâng từ quầy tiếp nhận brief vào hàng đợi điều phối (queued).',
     roleKey: target.roleKey,
-    status: 'running',
+    status: 'queued',
     progressDone: 0,
     progressTotal: 4,
     progressLabel: 'bước',
     updatedAt: nowIso,
+    revisionCount: 0,
+    activeQuestionId: null,
+    artifacts: [],
+    qaReport: {
+      passed: true,
+      checkedBy: 'kiem-chung',
+      violations: [],
+    },
   };
 
   return {
@@ -193,13 +247,395 @@ export function applyJobProgressBump(
   });
 }
 
-export function calculateProgressPercent(job: Pick<Job, 'progressDone' | 'progressTotal'>): number | null {
+/**
+ * Backend V2 4-Rule QA Policy Gate (`validateStudioPolicy` - Section 2.5):
+ * - RULE_VI_TTS_MODEL: Tiếng Việt chỉ dùng ElevenLabs eleven_v4
+ * - RULE_VOICE_FIXED: Giọng đọc cố định Dũng Anda
+ * - RULE_EP2_BGM: Từ tập 2 phải có nhạc nền ngay từ đầu
+ * - RULE_NO_HYDROGEN_FINAL: Cấm dùng Hydrogen cho sản phẩm cuối
+ */
+export function validateStudioPolicy(params: {
+  sourceJob?: Job | null;
+  targetRoleKey: RoleKey;
+  brief: string;
+}): PolicyViolation[] {
+  const violations: PolicyViolation[] = [];
+  const existing = params.sourceJob?.qaReport?.violations ?? [];
+  for (const v of existing) {
+    violations.push(v);
+  }
+
+  const normalized = params.brief.toLowerCase();
+  const isVietnamese =
+    params.sourceJob?.language === 'VI' ||
+    /\bvi\b|tiếng việt|pompeii|thợ làm bánh/i.test(params.brief);
+  const episodeNum =
+    params.sourceJob?.episodeNumber ??
+    (normalized.match(/tập\s*(\d+)/i)
+      ? Number(normalized.match(/tập\s*(\d+)/i)?.[1])
+      : 1);
+
+  // Rule 4: RULE_NO_HYDROGEN_FINAL
+  if (
+    params.targetRoleKey === 'nghien-cuu' ||
+    /hydrogen.*(sản phẩm cuối|xuất bản|dựng video|đọc giọng)/i.test(params.brief)
+  ) {
+    if (!violations.some((v) => v.code === 'RULE_NO_HYDROGEN_FINAL')) {
+      violations.push({
+        code: 'RULE_NO_HYDROGEN_FINAL',
+        message:
+          'Vi phạm RULE_NO_HYDROGEN_FINAL: Model Hydrogen (ghế nghien-cuu) không được dùng để xuất sản phẩm cuối.',
+      });
+    }
+  }
+
+  // Checks when handing off to production (`san-xuat`)
+  if (params.targetRoleKey === 'san-xuat') {
+    if (
+      isVietnamese &&
+      (!normalized.includes('eleven_v4') ||
+        /eleven_v2|eleven_multilingual_v2|openai tts|google tts/i.test(
+          normalized
+        ))
+    ) {
+      if (!violations.some((v) => v.code === 'RULE_VI_TTS_MODEL')) {
+        violations.push({
+          code: 'RULE_VI_TTS_MODEL',
+          message:
+            'Vi phạm RULE_VI_TTS_MODEL: Bản thu tiếng Việt bắt buộc chỉ định rõ model eleven_v4.',
+        });
+      }
+    }
+
+    if (
+      !normalized.includes('dũng anda') &&
+      !normalized.includes('dung anda') &&
+      !normalized.includes('giọng e')
+    ) {
+      if (!violations.some((v) => v.code === 'RULE_VOICE_FIXED')) {
+        violations.push({
+          code: 'RULE_VOICE_FIXED',
+          message:
+            'Vi phạm RULE_VOICE_FIXED: Mọi video bắt buộc dùng giọng đọc cố định Dũng Anda.',
+        });
+      }
+    }
+
+    if (
+      episodeNum >= 2 &&
+      (!/nhạc nền|bgm/i.test(normalized) ||
+        /không nhạc nền|bỏ nhạc nền/i.test(normalized))
+    ) {
+      if (!violations.some((v) => v.code === 'RULE_EP2_BGM')) {
+        violations.push({
+          code: 'RULE_EP2_BGM',
+          message:
+            'Vi phạm RULE_EP2_BGM: Từ Tập 2 trở đi bắt buộc phải có nhạc nền ngay từ đầu.',
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+export function applyApproveAndHandoff(params: {
+  jobs: readonly Job[];
+  approvals: readonly ApprovalRequest[];
+  presences: readonly AgentPresence[];
+  approvalId: string;
+  targetRoleKey: RoleKey;
+  overrideBrief?: string;
+  autoStart: boolean;
+  nowIso: string;
+}): {
+  jobs: Job[];
+  approvals: ApprovalRequest[];
+  presences: AgentPresence[];
+  createdJob: Job;
+} {
+  const approval = params.approvals.find((a) => a.id === params.approvalId);
+  if (!approval) {
+    throw new Error('Không tìm thấy thẻ chờ duyệt.');
+  }
+
+  const sourceJob =
+    params.jobs.find((j) => j.id === approval.sourceJobId) ?? null;
+  const finalBrief = (
+    params.overrideBrief ?? approval.suggestedNextBrief
+  ).trim();
+  if (!finalBrief) {
+    throw new Error('Nội dung brief bàn giao không được để trống.');
+  }
+
+  const violations = validateStudioPolicy({
+    sourceJob,
+    targetRoleKey: params.targetRoleKey,
+    brief: finalBrief,
+  });
+
+  if (violations.length > 0) {
+    const codes = violations.map((v) => v.code).join(', ');
+    throw new Error(`POLICY_VIOLATION: Chặn bàn giao do vi phạm (${codes}).`);
+  }
+
+  const newJob: Job = {
+    id: `job-handoff-${Date.now()}`,
+    slug: slugifyVietnamese(finalBrief) || 'viec-ban-giao',
+    title: finalBrief,
+    detail: `Bàn giao 1 chạm từ ghế ${approval.fromRoleKey} sau khi chủ studio nghiệm thu "${approval.title}".`,
+    roleKey: params.targetRoleKey,
+    status: params.autoStart ? 'running' : 'queued',
+    progressDone: 0,
+    progressTotal: 5,
+    progressLabel: 'bước',
+    updatedAt: params.nowIso,
+    episodeNumber: sourceJob?.episodeNumber ?? 2,
+    language: sourceJob?.language ?? 'VI',
+    parentJobId: sourceJob?.id ?? null,
+    revisionCount: 0,
+    activeQuestionId: null,
+    artifacts: [],
+    qaReport: {
+      passed: true,
+      checkedBy: 'kiem-chung',
+      violations: [],
+    },
+  };
+
+  const nextApprovals = params.approvals.map((item) =>
+    item.id === params.approvalId
+      ? {
+          ...item,
+          status: 'approved' as const,
+          suggestedNextRoleKey: params.targetRoleKey,
+          suggestedNextBrief: finalBrief,
+          resolvedAt: params.nowIso,
+          needsPush: false,
+        }
+      : item
+  );
+
+  const nextJobs = [
+    newJob,
+    ...params.jobs.map((job) =>
+      job.id === approval.sourceJobId
+        ? { ...job, status: 'done' as const, updatedAt: params.nowIso }
+        : job
+    ),
+  ];
+
+  const nextPresences = params.presences.map((p) => {
+    if (p.roleKey === params.targetRoleKey && !p.locked) {
+      return {
+        ...p,
+        seatStatus: params.autoStart ? ('working' as const) : p.seatStatus,
+        activeJobId: params.autoStart ? newJob.id : p.activeJobId,
+        bubbleText: params.autoStart
+          ? `Đã nhận bàn giao: "${finalBrief.slice(0, 48)}..."`
+          : `Đã xếp hàng việc mới từ Bàn Chủ Studio.`,
+        updatedAt: params.nowIso,
+      };
+    }
+    if (p.roleKey === approval.fromRoleKey && !p.locked) {
+      return {
+        ...p,
+        seatStatus: 'idle' as const,
+        bubbleText: 'Đã bàn giao xong trạm kịch bản sang đội thi công!',
+        updatedAt: params.nowIso,
+      };
+    }
+    return p;
+  });
+
+  return {
+    jobs: nextJobs,
+    approvals: nextApprovals,
+    presences: nextPresences,
+    createdJob: newJob,
+  };
+}
+
+export function applyRequestRevision(params: {
+  jobs: readonly Job[];
+  approvals: readonly ApprovalRequest[];
+  presences: readonly AgentPresence[];
+  approvalId: string;
+  feedback: string;
+  nowIso: string;
+}): {
+  jobs: Job[];
+  approvals: ApprovalRequest[];
+  presences: AgentPresence[];
+} {
+  const trimmed = params.feedback.trim();
+  if (!trimmed) {
+    throw new Error('Vui lòng nhập nội dung yêu cầu chỉnh sửa.');
+  }
+
+  const approval = params.approvals.find((a) => a.id === params.approvalId);
+  if (!approval) {
+    throw new Error('Không tìm thấy thẻ chờ duyệt.');
+  }
+
+  const nextApprovals = params.approvals.map((item) =>
+    item.id === params.approvalId
+      ? {
+          ...item,
+          status: 'revision' as const,
+          revisionNote: trimmed,
+          resolvedAt: params.nowIso,
+          needsPush: false,
+        }
+      : item
+  );
+
+  const nextJobs = params.jobs.map((job) =>
+    job.id === approval.sourceJobId
+      ? {
+          ...job,
+          status: 'running' as const,
+          revisionCount: (job.revisionCount ?? 0) + 1,
+          detail: `Yêu cầu sửa từ Chủ Studio: "${trimmed}"`,
+          updatedAt: params.nowIso,
+        }
+      : job
+  );
+
+  const nextPresences = params.presences.map((p) =>
+    p.roleKey === approval.fromRoleKey && !p.locked
+      ? {
+          ...p,
+          seatStatus: 'working' as const,
+          activeJobId: approval.sourceJobId,
+          bubbleText: `Đang sửa theo phản hồi của chủ: "${trimmed.slice(0, 44)}..."`,
+          updatedAt: params.nowIso,
+        }
+      : p
+  );
+
+  return {
+    jobs: nextJobs,
+    approvals: nextApprovals,
+    presences: nextPresences,
+  };
+}
+
+export function applyAnswerQuestion(params: {
+  jobs: readonly Job[];
+  questions: readonly AgentQuestion[];
+  presences: readonly AgentPresence[];
+  questionId: string;
+  reply: string;
+  nowIso: string;
+}): {
+  jobs: Job[];
+  questions: AgentQuestion[];
+  presences: AgentPresence[];
+} {
+  const trimmed = params.reply.trim();
+  if (!trimmed) {
+    throw new Error('Nội dung trả lời không được để trống.');
+  }
+
+  const question = params.questions.find((q) => q.id === params.questionId);
+  if (!question) {
+    throw new Error('Không tìm thấy câu hỏi cần trả lời.');
+  }
+
+  const nextQuestions = params.questions.map((q) =>
+    q.id === params.questionId
+      ? {
+          ...q,
+          status: 'answered' as const,
+          bossReply: trimmed,
+          resumeContext: `Chủ studio đã chốt: ${trimmed}`,
+          answeredAt: params.nowIso,
+          needsPush: false,
+        }
+      : q
+  );
+
+  const nextJobs = params.jobs.map((job) =>
+    job.id === question.jobId
+      ? {
+          ...job,
+          status:
+            job.status === 'paused_for_input' ? ('running' as const) : job.status,
+          activeQuestionId: null,
+          updatedAt: params.nowIso,
+        }
+      : job
+  );
+
+  const nextPresences = params.presences.map((p) =>
+    p.roleKey === question.fromRoleKey && !p.locked
+      ? {
+          ...p,
+          seatStatus: 'working' as const,
+          bubbleText: `Đã nhận chỉ đạo của chủ: "${trimmed.slice(0, 42)}..."`,
+          updatedAt: params.nowIso,
+        }
+      : p
+  );
+
+  return {
+    jobs: nextJobs,
+    questions: nextQuestions,
+    presences: nextPresences,
+  };
+}
+
+/**
+ * Computes days remaining until `expiresAt` relative to reference ISO date.
+ * Returns null if `expiresAt` is null.
+ */
+export function computeDaysUntilExpiry(
+  expiresAt: string | null,
+  referenceIso = '2026-11-28T05:00:00Z'
+): number | null {
+  if (!expiresAt) return null;
+  const expMs = new Date(expiresAt).getTime();
+  const refMs = new Date(referenceIso).getTime();
+  if (Number.isNaN(expMs) || Number.isNaN(refMs)) return null;
+  const diffDays = Math.ceil((expMs - refMs) / (1000 * 60 * 60 * 24));
+  return diffDays;
+}
+
+export function applyCheckResourceHealth(
+  resources: readonly ResourceProvider[],
+  providerIds: readonly string[],
+  nowIso: string
+): ResourceProvider[] {
+  const checkAll = providerIds.includes('all');
+  return resources.map((res) => {
+    if (!checkAll && !providerIds.includes(res.id)) return res;
+    const daysLeft = computeDaysUntilExpiry(res.expiresAt, nowIso);
+    const nextHealth =
+      daysLeft !== null && daysLeft <= 0
+        ? 'expired'
+        : daysLeft !== null && daysLeft < 14
+          ? 'warning'
+          : res.healthStatus;
+    return {
+      ...res,
+      healthStatus: nextHealth,
+      lastVerifiedAt: nowIso,
+    };
+  });
+}
+
+export function calculateProgressPercent(
+  job: Pick<Job, 'progressDone' | 'progressTotal'>
+): number | null {
   if (job.progressTotal <= 0) return null;
   const ratio = Math.max(0, Math.min(1, job.progressDone / job.progressTotal));
   return Math.round(ratio * 100);
 }
 
-export function canBumpJobProgress(job: Pick<Job, 'progressDone' | 'progressTotal'>): boolean {
+export function canBumpJobProgress(
+  job: Pick<Job, 'progressDone' | 'progressTotal'>
+): boolean {
   return job.progressTotal > 0 && job.progressDone < job.progressTotal;
 }
 
@@ -211,4 +647,14 @@ export function formatShortDateVi(isoString: string): string {
   const hours = String(date.getHours()).padStart(2, '0');
   const minutes = String(date.getMinutes()).padStart(2, '0');
   return `${day}/${month} · ${hours}:${minutes}`;
+}
+
+export function formatDateOnlyVi(isoString: string | null): string {
+  if (!isoString) return 'Không giới hạn';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return '—';
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const year = date.getFullYear();
+  return `${day}/${month}/${year}`;
 }

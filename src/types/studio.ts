@@ -5,7 +5,45 @@ export type RoleKey =
   | 'kiem-chung'
   | 'neon';
 
-export type JobStatus = 'running' | 'waiting_user' | 'done';
+export type JobStatus =
+  | 'queued'
+  | 'running'
+  | 'waiting_qa'
+  | 'paused_for_input'
+  | 'waiting_user'
+  | 'done';
+
+export type ArtifactType =
+  | 'script'
+  | 'audio_preview'
+  | 'video'
+  | 'drive_link';
+
+export interface JobArtifact {
+  id: string;
+  type: ArtifactType;
+  label: string;
+  url: string;
+  version: number;
+  createdAt: string;
+}
+
+export type PolicyRuleCode =
+  | 'RULE_VI_TTS_MODEL'
+  | 'RULE_VOICE_FIXED'
+  | 'RULE_EP2_BGM'
+  | 'RULE_NO_HYDROGEN_FINAL';
+
+export interface PolicyViolation {
+  code: PolicyRuleCode;
+  message: string;
+}
+
+export interface QAReport {
+  passed: boolean;
+  checkedBy: RoleKey;
+  violations: PolicyViolation[];
+}
 
 export interface Job {
   id: string;
@@ -18,6 +56,14 @@ export interface Job {
   progressTotal: number;
   progressLabel: string;
   updatedAt: string;
+  // V2 fields
+  episodeNumber?: number;
+  language?: 'VI' | 'EN';
+  parentJobId?: string | null;
+  revisionCount: number;
+  activeQuestionId?: string | null;
+  artifacts: JobArtifact[];
+  qaReport: QAReport;
 }
 
 export interface Dispatch {
@@ -27,9 +73,78 @@ export interface Dispatch {
   createdAt: string;
 }
 
+export type ApprovalStatus = 'pending' | 'approved' | 'revision';
+
+export interface ApprovalRequest {
+  id: string;
+  sourceJobId: string;
+  fromRoleKey: RoleKey;
+  suggestedNextRoleKey: RoleKey;
+  title: string;
+  summary: string;
+  suggestedNextBrief: string;
+  artifactIds: string[];
+  status: ApprovalStatus;
+  revisionNote?: string;
+  createdAt: string;
+  resolvedAt?: string;
+  needsPush: boolean;
+}
+
+export type QuestionStatus = 'open' | 'answered';
+
+export interface AgentQuestion {
+  id: string;
+  jobId: string;
+  fromRoleKey: RoleKey;
+  question: string;
+  quickOptions: string[];
+  checkpointId?: string;
+  status: QuestionStatus;
+  bossReply?: string;
+  resumeContext?: string;
+  createdAt: string;
+  answeredAt?: string;
+  needsPush: boolean;
+}
+
+export type SeatPresenceStatus = 'working' | 'idle' | 'waiting' | 'locked';
+
+export interface AgentPresence {
+  roleKey: RoleKey;
+  seatStatus: SeatPresenceStatus;
+  locked: boolean;
+  lockReason?: string;
+  location: string;
+  activeJobId: string | null;
+  bubbleText: string;
+  updatedAt: string;
+}
+
+export type ResourceHealthStatus = 'healthy' | 'warning' | 'expired';
+
+export interface ResourceProvider {
+  id: string;
+  name: string;
+  category: string;
+  quotaSummary: string;
+  healthStatus: ResourceHealthStatus;
+  lastVerifiedAt: string;
+  expiresAt: string | null;
+  warningNote: string;
+  commercialAllowed: boolean;
+  allowedForFinalOutput: boolean;
+  /** Internal server reference only — NEVER display on UI */
+  vaultSecretRef?: string;
+}
+
 export interface StudioData {
   jobs: Job[];
   dispatches: Dispatch[];
+  approvals: ApprovalRequest[];
+  questions: AgentQuestion[];
+  presences: AgentPresence[];
+  resources: ResourceProvider[];
 }
 
 export interface SeatConfig {
@@ -43,28 +158,23 @@ export interface SeatConfig {
   standbyReason?: string;
 }
 
-export type ResourceVerification = 'verified' | 'active' | 'expiring' | 'limited';
-
-export interface ResourceItem {
-  id: string;
-  name: string;
-  category: string;
-  quotaStatus: string;
-  verificationLabel: string;
-  verificationState: ResourceVerification;
-  expiryOrNote: string;
-}
-
 export type StudioActionName =
   | 'getStudio'
   | 'addDispatch'
   | 'deleteDispatch'
   | 'promoteDispatch'
   | 'updateJobStatus'
-  | 'bumpJobProgress';
+  | 'bumpJobProgress'
+  | 'submitForApproval'
+  | 'approveAndHandoff'
+  | 'requestRevision'
+  | 'raiseQuestion'
+  | 'answerQuestion'
+  | 'checkResourceHealth';
 
 export interface ActionMapping {
   action: StudioActionName;
+  group: 'v1' | 'v2';
   area: string;
   trigger: string;
   params: string;

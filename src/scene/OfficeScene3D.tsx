@@ -2,8 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { Lock } from 'lucide-react';
 import { SEATS } from '../data/studioData';
-import type { Job, RoleKey } from '../types/studio';
+import type {
+  AgentPresence,
+  AgentQuestion,
+  Job,
+  RoleKey,
+} from '../types/studio';
 import { getDeskCurrentJob, getDeskWaitingJob } from '../utils/studioLogic';
 import {
   clampWalkablePoint,
@@ -29,6 +35,8 @@ import {
 
 interface OfficeScene3DProps {
   jobs: Job[];
+  presences: AgentPresence[];
+  questions: AgentQuestion[];
   isDark: boolean;
   selectedRole: RoleKey | null;
   movementMode: OfficeMovementMode;
@@ -60,6 +68,8 @@ function detectSoftwareGl(): boolean {
 
 export function OfficeScene3D({
   jobs,
+  presences,
+  questions,
   isDark,
   selectedRole,
   movementMode,
@@ -77,7 +87,6 @@ export function OfficeScene3D({
 
   const [webglError, setWebglError] = useState(false);
 
-  // Sync mutable props to refs so WebGL mounts once and never tears down
   const jobsRef = useRef(jobs);
   jobsRef.current = jobs;
 
@@ -96,7 +105,6 @@ export function OfficeScene3D({
   const onHintChangeRef = useRef(onHintChange);
   onHintChangeRef.current = onHintChange;
 
-  // Imperative handles exposed from the WebGL effect
   const cameraGlideRef = useRef<((roleKey: RoleKey | null) => void) | null>(
     null
   );
@@ -156,7 +164,6 @@ export function OfficeScene3D({
     scene.background = new THREE.Color(bgHex);
     scene.fog = new THREE.Fog(bgHex, 15, 34);
 
-    // Studio IBL environment map
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envTarget.texture;
@@ -188,7 +195,6 @@ export function OfficeScene3D({
     controls.maxPolarAngle = Math.PI / 2.25;
     controls.update();
 
-    // 3-Point Architectural Daylight Rig
     const hemiLight = new THREE.HemisphereLight(
       isDarkRef.current ? 0x93c5fd : 0xe0f2fe,
       isDarkRef.current ? 0x1e293b : 0x8f7e6a,
@@ -228,7 +234,6 @@ export function OfficeScene3D({
     );
     scene.add(shell.group);
 
-    // Click-to-move destination marker ring on floor
     const destRingMat = new THREE.MeshBasicMaterial({
       color: 0x0284c7,
       transparent: true,
@@ -392,7 +397,7 @@ export function OfficeScene3D({
         const activeRole = selectedRoleRef.current ?? 'bien-kich';
         if (activeRole === 'neon') {
           onHintChangeRef.current?.(
-            'Ghế Neon đang Chờ kích hoạt — chọn 1 trong 4 ghế đang vận hành để điều hướng.'
+            'Ghế Neon đang khóa (Chờ API key ở project có billing).'
           );
           return;
         }
@@ -543,7 +548,6 @@ export function OfficeScene3D({
       const selected = selectedRoleRef.current;
       const rect = renderer.domElement.getBoundingClientRect();
 
-      // Track placed screen coordinates per frame to prevent nameplate collision
       const placedLabels: { x: number; y: number }[] = [];
 
       for (const key of roleKeys) {
@@ -652,7 +656,6 @@ export function OfficeScene3D({
             : Math.sin(elapsed * 0.9 + key.length) * 0.16;
         }
 
-        // Project 3D head world coordinate to compact DOM badge with anti-collision
         const labelEl = labelRefs.current[key];
         if (labelEl && rect.width > 0 && rect.height > 0) {
           _projVec.set(
@@ -672,10 +675,9 @@ export function OfficeScene3D({
             sy > 18 &&
             sy < rect.height - 18
           ) {
-            // Check if too close to an already placed label; if so, stagger vertically
             for (const placed of placedLabels) {
-              if (Math.abs(sx - placed.x) < 72 && Math.abs(sy - placed.y) < 22) {
-                sy = placed.y - 23;
+              if (Math.abs(sx - placed.x) < 76 && Math.abs(sy - placed.y) < 22) {
+                sy = placed.y - 24;
               }
             }
             placedLabels.push({ x: sx, y: sy });
@@ -751,31 +753,34 @@ export function OfficeScene3D({
       data-testid="office-3d-stage"
       data-movement-mode={movementMode}
       data-selected-role={selectedRole ?? 'overview'}
-      className="relative h-[340px] w-full overflow-hidden bg-slate-100 sm:h-[420px] lg:h-[470px] dark:bg-slate-950"
+      className="relative h-[340px] w-full overflow-hidden bg-slate-100 sm:h-[420px] lg:h-[510px] dark:bg-slate-950"
     >
-      {/* Dedicated WebGL canvas mount */}
       <div
         ref={mountRef}
         className="h-full w-full cursor-grab active:cursor-grabbing"
       />
 
-      {/* Minimal Projected Semantic DOM Nameplates (Zero clutter, staggered against overlap) */}
+      {/* Projected Semantic DOM Nameplates with V2 Question `?` and Lock indicators */}
       <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
         {SEATS.map((seat) => {
+          const presence = presences.find((p) => p.roleKey === seat.roleKey);
+          const hasOpenQuestion = questions.some(
+            (q) => q.fromRoleKey === seat.roleKey && q.status === 'open'
+          );
           const runningJob = getDeskCurrentJob(jobs, seat.roleKey);
           const waitingJob = getDeskWaitingJob(jobs, seat.roleKey);
           const isSelected = selectedRole === seat.roleKey;
-          const isStandby = Boolean(seat.standby);
+          const isLocked = Boolean(presence?.locked ?? seat.standby);
 
-          const statusText = isStandby
-            ? 'Chờ kích hoạt'
+          const statusText = isLocked
+            ? 'Đã khóa'
             : runningJob
               ? 'Đang chạy'
               : waitingJob
                 ? 'Chờ duyệt'
                 : 'Sẵn sàng';
 
-          const dotColor = isStandby
+          const dotColor = isLocked
             ? 'bg-slate-400'
             : runningJob
               ? 'bg-emerald-500'
@@ -808,6 +813,20 @@ export function OfficeScene3D({
               <span className="text-[10px] font-semibold leading-none whitespace-nowrap">
                 {seat.shortTitle} · {seat.agentName}
               </span>
+              {hasOpenQuestion && (
+                <span
+                  title="Ghế có câu hỏi mở chờ chủ studio trả lời"
+                  className="ml-0.5 inline-flex h-3.5 w-3.5 items-center justify-center rounded-full bg-amber-500 font-mono text-[9px] font-bold text-white"
+                >
+                  ?
+                </span>
+              )}
+              {isLocked && (
+                <Lock
+                  className="ml-0.5 h-2.5 w-2.5 shrink-0 opacity-75"
+                  aria-hidden="true"
+                />
+              )}
             </button>
           );
         })}

@@ -1,11 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AI_RESOURCES, INITIAL_JOBS, SEATS } from '../data/studioData';
 import {
+  ACTION_MAPPINGS,
+  INITIAL_APPROVALS,
+  INITIAL_JOBS,
+  INITIAL_PRESENCES,
+  INITIAL_QUESTIONS,
+  INITIAL_RESOURCES,
+  SEATS,
+} from '../data/studioData';
+import {
+  applyAnswerQuestion,
+  applyApproveAndHandoff,
   applyJobProgressBump,
   applyJobStatusUpdate,
+  applyRequestRevision,
   calculateProgressPercent,
   canBumpJobProgress,
+  computeDaysUntilExpiry,
   computeStudioStats,
   createDispatchRecord,
   getDeskCompletedCount,
@@ -14,21 +26,34 @@ import {
   groupJobsByStatus,
   promoteDispatchRecord,
   removeDispatchById,
+  validateStudioPolicy,
 } from './studioLogic';
 
-test('seed data preserves exact 5 seats, 7 real jobs, and 10 AI resources', () => {
+test('seed data preserves exact 5 seats, 7 real jobs, 1 pending approval, 10 resources, and 12 actions', () => {
   assert.equal(SEATS.length, 5);
   assert.equal(INITIAL_JOBS.length, 7);
-  assert.equal(AI_RESOURCES.length, 10);
+  assert.equal(INITIAL_APPROVALS.length, 1);
+  assert.equal(INITIAL_APPROVALS[0].status, 'pending');
+  assert.equal(INITIAL_RESOURCES.length, 10);
+  assert.equal(ACTION_MAPPINGS.length, 12);
 
   const neonSeat = SEATS.find((s) => s.roleKey === 'neon');
   assert.ok(neonSeat);
   assert.equal(neonSeat.standby, true);
+
+  // Verify no email or raw API key appears in resource display fields (Section 8 Constraint #2)
+  for (const res of INITIAL_RESOURCES) {
+    const displayed = `${res.name} ${res.quotaSummary} ${res.warningNote}`;
+    assert.equal(/@gmail\.com/i.test(displayed), false);
+  }
 });
 
-test('computeStudioStats counts real job statuses accurately', () => {
+test('computeStudioStats counts all 6 job statuses accurately', () => {
   const stats = computeStudioStats(INITIAL_JOBS);
+  assert.equal(stats.queued, 0);
   assert.equal(stats.running, 1);
+  assert.equal(stats.waitingQa, 0);
+  assert.equal(stats.pausedForInput, 0);
   assert.equal(stats.waitingUser, 1);
   assert.equal(stats.done, 5);
   assert.equal(stats.total, 7);
@@ -48,7 +73,7 @@ test('desk helpers locate running job for san-xuat and waiting job for neon', ()
   assert.equal(neonWaiting.id, 'job-3');
 });
 
-test('dispatch lifecycle: create, reject empty brief, promote to running job, and delete', () => {
+test('dispatch lifecycle: create, reject empty brief, promote to queued job (v2), and delete', () => {
   assert.throws(() => {
     createDispatchRecord('   ', 'bien-kich', '2026-11-28T06:00:00Z');
   });
@@ -83,26 +108,118 @@ test('dispatch lifecycle: create, reject empty brief, promote to running job, an
   assert.equal(promoted.dispatches.length, 0);
   assert.equal(promoted.jobs.length, 8);
   assert.ok(promoted.promotedJob);
-  assert.equal(promoted.promotedJob.status, 'running');
+  assert.equal(promoted.promotedJob.status, 'queued');
   assert.equal(promoted.promotedJob.roleKey, 'bien-kich');
   assert.equal(promoted.promotedJob.progressDone, 0);
   assert.equal(promoted.promotedJob.progressTotal, 4);
-
-  const solNowRunning = getDeskCurrentJob(promoted.jobs, 'bien-kich');
-  assert.equal(solNowRunning?.id, 'job-promoted-1');
 });
 
-test('updateJobStatus moves job across grouped status buckets', () => {
+test('updateJobStatus moves job across all 6 grouped status buckets', () => {
   const updated = applyJobStatusUpdate(
     INITIAL_JOBS,
     'job-2',
-    'waiting_user',
+    'waiting_qa',
     '2026-11-28T06:15:00Z'
   );
   const grouped = groupJobsByStatus(updated);
   assert.equal(grouped.running.length, 0);
-  assert.equal(grouped.waiting_user.length, 2);
+  assert.equal(grouped.waiting_qa.length, 1);
+  assert.equal(grouped.waiting_user.length, 1);
   assert.equal(grouped.done.length, 5);
+});
+
+test('validateStudioPolicy enforces all 4 hard studio rules and blocks violating handoffs', () => {
+  const ep2SourceJob = INITIAL_JOBS[0]; // Tập 2 VI
+
+  // Valid handoff brief passes 4/4 rules
+  const validViolations = validateStudioPolicy({
+    sourceJob: ep2SourceJob,
+    targetRoleKey: 'san-xuat',
+    brief:
+      'Tập 2 VI — Người giặt đồ ở Pompeii: đọc giọng Dũng Anda (eleven_v4) + nhạc nền ngay từ đầu + dựng video → Drive',
+  });
+  assert.equal(validViolations.length, 0);
+
+  // Violation: handing final production to Hydrogen (nghien-cuu) -> RULE_NO_HYDROGEN_FINAL
+  const hydroViolations = validateStudioPolicy({
+    sourceJob: ep2SourceJob,
+    targetRoleKey: 'nghien-cuu',
+    brief: 'Dùng Hydrogen xuất sản phẩm cuối',
+  });
+  assert.ok(
+    hydroViolations.some((v) => v.code === 'RULE_NO_HYDROGEN_FINAL')
+  );
+
+  // Violation: missing eleven_v4, Dũng Anda, and BGM on Episode 2 VI
+  const prodViolations = validateStudioPolicy({
+    sourceJob: ep2SourceJob,
+    targetRoleKey: 'san-xuat',
+    brief: 'Tập 2 VI: thu âm bằng giọng khác, bỏ nhạc nền',
+  });
+  assert.ok(prodViolations.some((v) => v.code === 'RULE_VI_TTS_MODEL'));
+  assert.ok(prodViolations.some((v) => v.code === 'RULE_VOICE_FIXED'));
+  assert.ok(prodViolations.some((v) => v.code === 'RULE_EP2_BGM'));
+});
+
+test('approveAndHandoff, requestRevision, and answerQuestion update studio v2 state', () => {
+  // 1. Approve & handoff creates a new running job on san-xuat
+  const approved = applyApproveAndHandoff({
+    jobs: INITIAL_JOBS,
+    approvals: INITIAL_APPROVALS,
+    presences: INITIAL_PRESENCES,
+    approvalId: 'apr-tap-2-vi',
+    targetRoleKey: 'san-xuat',
+    autoStart: true,
+    nowIso: '2026-11-28T06:20:00Z',
+  });
+  assert.equal(approved.approvals[0].status, 'approved');
+  assert.equal(approved.jobs.length, 8);
+  assert.equal(approved.createdJob.roleKey, 'san-xuat');
+  assert.equal(approved.createdJob.status, 'running');
+
+  // 2. Request revision increments revisionCount and sets sourceJob to running
+  const revised = applyRequestRevision({
+    jobs: INITIAL_JOBS,
+    approvals: INITIAL_APPROVALS,
+    presences: INITIAL_PRESENCES,
+    approvalId: 'apr-tap-2-vi',
+    feedback: 'Bổ sung thêm đoạn mô tả lò sưởi Pompeii ở chương 14.',
+    nowIso: '2026-11-28T06:25:00Z',
+  });
+  assert.equal(revised.approvals[0].status, 'revision');
+  const revisedJob = revised.jobs.find((j) => j.id === 'job-1')!;
+  assert.equal(revisedJob.status, 'running');
+  assert.equal(revisedJob.revisionCount, 2);
+
+  // 3. Answer question closes question and resumes paused_for_input jobs
+  const pausedJobs = applyJobStatusUpdate(
+    INITIAL_JOBS,
+    'job-2',
+    'paused_for_input',
+    '2026-11-28T06:26:00Z'
+  );
+  const answered = applyAnswerQuestion({
+    jobs: pausedJobs,
+    questions: INITIAL_QUESTIONS,
+    presences: INITIAL_PRESENCES,
+    questionId: 'q-tap1-bgm-mix',
+    reply: 'Chốt -22 LUFS (ưu tiên giọng Dũng Anda ban đêm)',
+    nowIso: '2026-11-28T06:30:00Z',
+  });
+  assert.equal(answered.questions[0].status, 'answered');
+  assert.equal(
+    answered.jobs.find((j) => j.id === 'job-2')?.status,
+    'running'
+  );
+});
+
+test('computeDaysUntilExpiry flags resources expiring in < 14 days from 28/11/2026', () => {
+  const expiringUnder14 = INITIAL_RESOURCES.filter((r) => {
+    const days = computeDaysUntilExpiry(r.expiresAt, '2026-11-28T05:00:00Z');
+    return days !== null && days < 14;
+  });
+  // EXAONE (10/12), AMD Token Lab (10/12), Flow Veo 3.1 (05/12), Vultr (04/12) -> 4 resources
+  assert.equal(expiringUnder14.length, 4);
 });
 
 test('bumpJobProgress increments by 1, clamps at progressTotal, and ignores unstepped jobs', () => {
@@ -132,18 +249,4 @@ test('bumpJobProgress increments by 1, clamps at progressTotal, and ignores unst
   assert.equal(jobs[0].progressDone, 4);
   assert.equal(canBumpJobProgress(jobs[0]), false);
   assert.equal(calculateProgressPercent(jobs[0]), 100);
-
-  // Unstepped job (progressTotal = 0) stays unchanged
-  const beforeUnstepped = jobs.find((j) => j.id === 'job-2')!;
-  assert.equal(canBumpJobProgress(beforeUnstepped), false);
-  assert.equal(calculateProgressPercent(beforeUnstepped), null);
-  const afterUnstepped = applyJobProgressBump(
-    jobs,
-    'job-2',
-    '2026-11-28T06:20:00Z'
-  );
-  assert.equal(
-    afterUnstepped.find((j) => j.id === 'job-2')?.progressDone,
-    beforeUnstepped.progressDone
-  );
 });

@@ -1,10 +1,72 @@
 import type {
   ActionMapping,
+  AgentPresence,
+  AgentQuestion,
+  ApprovalRequest,
   Job,
-  ResourceItem,
+  PolicyRuleCode,
+  ResourceProvider,
   RoleKey,
   SeatConfig,
 } from '../types/studio';
+
+/**
+ * Generates a compact, valid 1.6-second PCM WAV data URI (warm narration cadence chord)
+ * so inline <audio controls> in Khu F plays real audio without external network requests.
+ */
+function buildPreviewAudioDataUri(): string {
+  const sampleRate = 8000;
+  const durationSec = 1.6;
+  const numSamples = Math.floor(sampleRate * durationSec);
+  const bytesPerSample = 2;
+  const dataSize = numSamples * bytesPerSample;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * bytesPerSample, true);
+  view.setUint16(32, bytesPerSample, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / sampleRate;
+    const env = Math.sin((Math.PI * i) / numSamples);
+    const wave =
+      0.45 * Math.sin(2 * Math.PI * 196 * t) +
+      0.3 * Math.sin(2 * Math.PI * 246.94 * t) +
+      0.25 * Math.sin(2 * Math.PI * 293.66 * t);
+    const sample = Math.max(-1, Math.min(1, wave * env * 0.5));
+    view.setInt16(44 + i * 2, Math.floor(sample * 32767), true);
+  }
+
+  let binary = '';
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  const base64 =
+    typeof btoa === 'function'
+      ? btoa(binary)
+      : Buffer.from(buffer).toString('base64');
+  return `data:audio/wav;base64,${base64}`;
+}
+
+export const PREVIEW_AUDIO_DATA_URI = buildPreviewAudioDataUri();
 
 export const SEATS: SeatConfig[] = [
   {
@@ -47,7 +109,7 @@ export const SEATS: SeatConfig[] = [
     model: 'Gemini 4 Neon',
     portraitUrl: '/src/assets/images/portrait_neon_standby_1795871366137.jpg',
     standby: true,
-    standbyReason: 'Đang chờ kích hoạt (chưa có key billing)',
+    standbyReason: 'Chờ API key ở project có billing',
   },
 ];
 
@@ -58,6 +120,35 @@ export const SEAT_BY_KEY: Record<RoleKey, SeatConfig> = SEATS.reduce(
   },
   {} as Record<RoleKey, SeatConfig>
 );
+
+export const POLICY_RULE_DEFINITIONS: Record<
+  PolicyRuleCode,
+  { code: PolicyRuleCode; title: string; description: string }
+> = {
+  RULE_VI_TTS_MODEL: {
+    code: 'RULE_VI_TTS_MODEL',
+    title: 'Tiếng Việt chỉ dùng ElevenLabs eleven_v4',
+    description:
+      'Mọi bản thu tiếng Việt bắt buộc dùng model eleven_v4 của ElevenLabs.',
+  },
+  RULE_VOICE_FIXED: {
+    code: 'RULE_VOICE_FIXED',
+    title: 'Giọng đọc cố định Dũng Anda',
+    description: 'Bắt buộc giữ giọng Dũng Anda thống nhất cho mọi video.',
+  },
+  RULE_EP2_BGM: {
+    code: 'RULE_EP2_BGM',
+    title: 'Từ tập 2 phải có nhạc nền ngay từ đầu',
+    description:
+      'Mọi tập từ tập 2 trở đi bắt buộc trộn nhạc nền ambient ngay từ bản dựng đầu tiên.',
+  },
+  RULE_NO_HYDROGEN_FINAL: {
+    code: 'RULE_NO_HYDROGEN_FINAL',
+    title: 'Cấm dùng Hydrogen cho sản phẩm cuối',
+    description:
+      'Model Hydrogen (ghế nghien-cuu) chỉ phục vụ tra cứu/đề cương, không xuất sản phẩm cuối.',
+  },
+};
 
 export const INITIAL_JOBS: Job[] = [
   {
@@ -71,6 +162,42 @@ export const INITIAL_JOBS: Job[] = [
     progressTotal: 20,
     progressLabel: 'chương',
     updatedAt: '2026-11-28T04:15:00Z',
+    episodeNumber: 2,
+    language: 'VI',
+    parentJobId: null,
+    revisionCount: 1,
+    activeQuestionId: null,
+    artifacts: [
+      {
+        id: 'art-ep2-script-v2',
+        type: 'script',
+        label: 'Kịch bản Tập 2 VI — 20 chương hoàn chỉnh (34.820 ký tự)',
+        url: 'https://drive.google.com/drive/folders/tap-2-vi-pompeii-script',
+        version: 2,
+        createdAt: '2026-11-28T04:10:00Z',
+      },
+      {
+        id: 'art-ep2-audio-preview',
+        type: 'audio_preview',
+        label: 'Audio nghe thử chương 1 — Giọng Dũng Anda (eleven_v4 + BGM)',
+        url: PREVIEW_AUDIO_DATA_URI,
+        version: 2,
+        createdAt: '2026-11-28T04:12:00Z',
+      },
+      {
+        id: 'art-ep2-drive',
+        type: 'drive_link',
+        label: 'Thư mục Drive Tập 2 VI — Người giặt đồ ở Pompeii',
+        url: 'https://drive.google.com/drive/folders/tap-2-vi-pompeii',
+        version: 2,
+        createdAt: '2026-11-28T04:15:00Z',
+      },
+    ],
+    qaReport: {
+      passed: true,
+      checkedBy: 'kiem-chung',
+      violations: [],
+    },
   },
   {
     id: 'job-2',
@@ -85,6 +212,34 @@ export const INITIAL_JOBS: Job[] = [
     progressTotal: 0,
     progressLabel: '',
     updatedAt: '2026-11-28T05:00:00Z',
+    episodeNumber: 1,
+    language: 'VI',
+    parentJobId: 'job-4',
+    revisionCount: 0,
+    activeQuestionId: null,
+    artifacts: [
+      {
+        id: 'art-ep1-audio-sample',
+        type: 'audio_preview',
+        label: 'Bản thu thử giọng Dũng Anda (eleven_v4) — Tập 1 VI',
+        url: PREVIEW_AUDIO_DATA_URI,
+        version: 1,
+        createdAt: '2026-11-28T04:55:00Z',
+      },
+      {
+        id: 'art-ep1-drive-wip',
+        type: 'drive_link',
+        label: 'Drive — Tập 1 VI Thợ làm bánh (Đang dựng)',
+        url: 'https://drive.google.com/drive/folders/tap-1-vi-tho-lam-banh',
+        version: 1,
+        createdAt: '2026-11-28T05:00:00Z',
+      },
+    ],
+    qaReport: {
+      passed: true,
+      checkedBy: 'kiem-chung',
+      violations: [],
+    },
   },
   {
     id: 'job-3',
@@ -98,6 +253,14 @@ export const INITIAL_JOBS: Job[] = [
     progressTotal: 0,
     progressLabel: '',
     updatedAt: '2026-11-28T04:40:00Z',
+    revisionCount: 0,
+    activeQuestionId: null,
+    artifacts: [],
+    qaReport: {
+      passed: true,
+      checkedBy: 'kiem-chung',
+      violations: [],
+    },
   },
   {
     id: 'job-4',
@@ -110,6 +273,26 @@ export const INITIAL_JOBS: Job[] = [
     progressTotal: 12,
     progressLabel: 'chương',
     updatedAt: '2026-11-27T17:30:00Z',
+    episodeNumber: 1,
+    language: 'VI',
+    parentJobId: null,
+    revisionCount: 1,
+    activeQuestionId: null,
+    artifacts: [
+      {
+        id: 'art-ep1-script-v2',
+        type: 'script',
+        label: 'Kịch bản Tập 1 VI viết lại (12 chương, 29.061 ký tự)',
+        url: 'https://drive.google.com/drive/folders/tap-1-vi-script',
+        version: 2,
+        createdAt: '2026-11-27T17:30:00Z',
+      },
+    ],
+    qaReport: {
+      passed: true,
+      checkedBy: 'kiem-chung',
+      violations: [],
+    },
   },
   {
     id: 'job-5',
@@ -124,6 +307,26 @@ export const INITIAL_JOBS: Job[] = [
     progressTotal: 0,
     progressLabel: '',
     updatedAt: '2026-11-27T14:20:00Z',
+    episodeNumber: 1,
+    language: 'EN',
+    parentJobId: null,
+    revisionCount: 0,
+    activeQuestionId: null,
+    artifacts: [
+      {
+        id: 'art-ep1-en-drive',
+        type: 'drive_link',
+        label: 'Drive "Boring History for Sleep" — Bản gốc + Bản BGM',
+        url: 'https://drive.google.com/drive/folders/boring-history-for-sleep',
+        version: 2,
+        createdAt: '2026-11-27T14:20:00Z',
+      },
+    ],
+    qaReport: {
+      passed: true,
+      checkedBy: 'kiem-chung',
+      violations: [],
+    },
   },
   {
     id: 'job-6',
@@ -137,6 +340,23 @@ export const INITIAL_JOBS: Job[] = [
     progressTotal: 0,
     progressLabel: '',
     updatedAt: '2026-11-26T16:10:00Z',
+    revisionCount: 0,
+    activeQuestionId: null,
+    artifacts: [
+      {
+        id: 'art-qa-policy-v1',
+        type: 'script',
+        label: 'Biên bản khóa cổng QA 4 luật cứng Studio',
+        url: 'https://drive.google.com/drive/folders/muse-qa-rules',
+        version: 1,
+        createdAt: '2026-11-26T16:10:00Z',
+      },
+    ],
+    qaReport: {
+      passed: true,
+      checkedBy: 'kiem-chung',
+      violations: [],
+    },
   },
   {
     id: 'job-7',
@@ -150,105 +370,247 @@ export const INITIAL_JOBS: Job[] = [
     progressTotal: 0,
     progressLabel: '',
     updatedAt: '2026-11-26T11:45:00Z',
+    revisionCount: 0,
+    activeQuestionId: null,
+    artifacts: [
+      {
+        id: 'art-hydro-cli-report',
+        type: 'script',
+        label: 'Nhật ký kiểm chứng Gemini CLI — Hydrogen 3/3',
+        url: 'https://drive.google.com/drive/folders/hydro-cli-check',
+        version: 1,
+        createdAt: '2026-11-26T11:45:00Z',
+      },
+    ],
+    qaReport: {
+      passed: true,
+      checkedBy: 'kiem-chung',
+      violations: [],
+    },
   },
 ];
 
-export const AI_RESOURCES: ResourceItem[] = [
+export const INITIAL_APPROVALS: ApprovalRequest[] = [
+  {
+    id: 'apr-tap-2-vi',
+    sourceJobId: 'job-1',
+    fromRoleKey: 'bien-kich',
+    suggestedNextRoleKey: 'san-xuat',
+    title: 'Tập 2 VI — Người giặt đồ ở Pompeii: viết kịch bản 20 chương',
+    summary:
+      'Biên kịch Sol đã hoàn tất trọn bộ 20/20 chương kịch bản tiếng Việt, đã qua cổng Muse QA xác nhận đạt 4 luật cứng. Đề xuất bàn giao ngay sang ghế Sản xuất — Anda để thu âm và dựng video.',
+    suggestedNextBrief:
+      'Tập 2 VI — Người giặt đồ ở Pompeii: đọc giọng Dũng Anda (eleven_v4) + nhạc nền ngay từ đầu + dựng video → Drive',
+    artifactIds: [
+      'art-ep2-script-v2',
+      'art-ep2-audio-preview',
+      'art-ep2-drive',
+    ],
+    status: 'pending',
+    createdAt: '2026-11-28T04:16:00Z',
+    needsPush: true,
+  },
+];
+
+export const INITIAL_QUESTIONS: AgentQuestion[] = [
+  {
+    id: 'q-tap1-bgm-mix',
+    jobId: 'job-2',
+    fromRoleKey: 'san-xuat',
+    question:
+      'Tập 1 VI — Thợ làm bánh: Chủ studio muốn chốt mức trộn nhạc nền ambient ở -22 LUFS (ưu tiên giọng Dũng Anda ấm rõ ban đêm) hay giữ -18 LUFS như bản EN?',
+    quickOptions: [
+      'Chốt -22 LUFS (ưu tiên giọng Dũng Anda ban đêm)',
+      'Giữ -18 LUFS đồng bộ bản EN',
+      'Xuất cả 2 bản (-22 LUFS và -18 LUFS) lên Drive',
+    ],
+    checkpointId: 'cp-audio-mastering',
+    status: 'open',
+    createdAt: '2026-11-28T05:05:00Z',
+    needsPush: true,
+  },
+];
+
+export const INITIAL_PRESENCES: AgentPresence[] = [
+  {
+    roleKey: 'bien-kich',
+    seatStatus: 'waiting',
+    locked: false,
+    location: 'Bàn Biên kịch · Đợi chủ duyệt Tập 2 VI',
+    activeJobId: 'job-1',
+    bubbleText: 'Đã trình kịch bản Tập 2 VI (20/20 chương) lên Bàn Chủ Studio!',
+    updatedAt: '2026-11-28T04:16:00Z',
+  },
+  {
+    roleKey: 'nghien-cuu',
+    seatStatus: 'idle',
+    locked: false,
+    location: 'Bàn Nghiên cứu · Sẵn sàng',
+    activeJobId: null,
+    bubbleText: 'Gemini CLI (Hydrogen 3/3) sẵn sàng tra cứu tư liệu lịch sử.',
+    updatedAt: '2026-11-28T04:30:00Z',
+  },
+  {
+    roleKey: 'san-xuat',
+    seatStatus: 'working',
+    locked: false,
+    location: 'Phòng thu ElevenLabs · Đang chạy Tập 1 VI',
+    activeJobId: 'job-2',
+    bubbleText: 'Đang thu giọng Dũng Anda (eleven_v4) & hỏi chủ mức LUFS nhạc nền.',
+    updatedAt: '2026-11-28T05:05:00Z',
+  },
+  {
+    roleKey: 'kiem-chung',
+    seatStatus: 'idle',
+    locked: false,
+    location: 'Cổng QA · Đang trực 4 luật cứng',
+    activeJobId: null,
+    bubbleText: 'Cổng QA trực chiến: kiểm soát eleven_v4, Dũng Anda & BGM tập 2+.',
+    updatedAt: '2026-11-28T04:50:00Z',
+  },
+  {
+    roleKey: 'neon',
+    seatStatus: 'locked',
+    locked: true,
+    lockReason: 'Chờ API key ở project có billing',
+    location: 'Ghế dự bị · Đang khóa',
+    activeJobId: 'job-3',
+    bubbleText: 'Đang chờ chủ studio mở khóa billing project.',
+    updatedAt: '2026-11-28T04:40:00Z',
+  },
+];
+
+export const INITIAL_RESOURCES: ResourceProvider[] = [
   {
     id: 'res-experiential',
     name: 'Experiential Labs (GPT-6 Luna, DeepSeek V4.1 Flash)',
     category: 'LLM API',
-    quotaStatus: '1.000.000 token/ngày dùng chung, reset 00:00 UTC — chi phí 0.0',
-    verificationLabel: 'Đã kiểm chứng sống 28/11',
-    verificationState: 'verified',
-    expiryOrNote:
-      'Gói Free; Clef là API quyết định riêng, không phải chat.',
+    quotaSummary:
+      '1.000.000 token/ngày, reset 00:00 UTC — kiểm chứng sống 28/11, cost 0.0',
+    healthStatus: 'healthy',
+    lastVerifiedAt: '2026-11-28T04:00:00Z',
+    expiresAt: null,
+    warningNote: 'Free; Clef là API quyết định riêng',
+    commercialAllowed: true,
+    allowedForFinalOutput: true,
+    vaultSecretRef: 'vault://studio/experiential-labs',
   },
   {
     id: 'res-exaone',
-    name: 'EXAONE — LG (Hàn Quốc), K-EXAONE 2.5',
+    name: 'EXAONE — LG (K-EXAONE 2.5)',
     category: 'LLM API',
-    quotaStatus: 'Hoạt động ổn định; máy chủ đôi lúc quá tải',
-    verificationLabel: 'Đã kiểm chứng sống 28/11',
-    verificationState: 'expiring',
-    expiryOrNote:
-      'Key hết hạn ~10/12/2026; chỉ dùng nội bộ (điều khoản cấm thương mại).',
+    quotaSummary: 'Kiểm chứng sống 28/11; đôi lúc quá tải',
+    healthStatus: 'warning',
+    lastVerifiedAt: '2026-11-28T04:00:00Z',
+    expiresAt: '2026-12-10T00:00:00Z',
+    warningNote: 'Hết hạn ~10/12/2026; chỉ nội bộ, cấm thương mại',
+    commercialAllowed: false,
+    allowedForFinalOutput: false,
+    vaultSecretRef: 'vault://studio/exaone-lg',
   },
   {
     id: 'res-amd-token-lab',
     name: 'AMD Token Lab',
     category: 'LLM API',
-    quotaStatus: '10 điểm API miễn phí',
-    verificationLabel: 'Sắp hết hạn',
-    verificationState: 'expiring',
-    expiryOrNote: 'Hết hạn 10/12/2026.',
+    quotaSummary: '10 điểm API miễn phí',
+    healthStatus: 'warning',
+    lastVerifiedAt: '2026-11-28T04:00:00Z',
+    expiresAt: '2026-12-10T00:00:00Z',
+    warningNote: 'Hết hạn 10/12/2026',
+    commercialAllowed: true,
+    allowedForFinalOutput: true,
+    vaultSecretRef: 'vault://studio/amd-token-lab',
   },
   {
     id: 'res-elevenlabs',
     name: 'ElevenLabs (Startup Grant)',
     category: 'Giọng nói & Đa phương tiện',
-    quotaStatus:
-      '33.010.000 credits + 1.000.000 credits Image & Video',
-    verificationLabel: 'Đang dùng sản xuất',
-    verificationState: 'verified',
-    expiryOrNote: 'Grant kết thúc 26/11/2027.',
+    quotaSummary: '33.010.000 credits + 1.000.000 credits Image & Video',
+    healthStatus: 'healthy',
+    lastVerifiedAt: '2026-11-28T05:00:00Z',
+    expiresAt: '2027-11-26T00:00:00Z',
+    warningNote: 'Đến 26/11/2027 — Nguồn giọng chuẩn Dũng Anda (eleven_v4)',
+    commercialAllowed: true,
+    allowedForFinalOutput: true,
+    vaultSecretRef: 'vault://studio/elevenlabs-grant',
   },
   {
     id: 'res-google-flow',
     name: 'Flow (Google)',
     category: 'Video & Nhạc nền',
-    quotaStatus: '~25.000 credits (+ Flow Music 10.530 credits)',
-    verificationLabel: 'Cần lưu ý mốc Veo',
-    verificationState: 'expiring',
-    expiryOrNote: 'Veo 3.1 ngừng 05/12/2026.',
+    quotaSummary: '~25.000 credits (+ Flow Music 10.530)',
+    healthStatus: 'warning',
+    lastVerifiedAt: '2026-11-28T04:00:00Z',
+    expiresAt: '2026-12-05T00:00:00Z',
+    warningNote: 'Veo 3.1 ngừng 05/12/2026',
+    commercialAllowed: true,
+    allowedForFinalOutput: true,
+    vaultSecretRef: 'vault://studio/google-flow',
   },
   {
     id: 'res-google-ai-ultra',
     name: 'Google AI Ultra + Colab Pro+',
     category: 'Điện toán & Mô hình tạo sinh',
-    quotaStatus:
-      '500 đơn vị điện toán/tháng; Wan 2.2 & MiniMax H3 đã chạy thật',
-    verificationLabel: 'Đã chạy thực tế',
-    verificationState: 'verified',
-    expiryOrNote: 'Tài khoản ngoquyenhighschool.edu@gmail.com.',
+    quotaSummary: '500 đơn vị điện toán/tháng',
+    healthStatus: 'healthy',
+    lastVerifiedAt: '2026-11-28T04:00:00Z',
+    expiresAt: null,
+    warningNote: 'Wan 2.2 & MiniMax H3 đã chạy thật',
+    commercialAllowed: true,
+    allowedForFinalOutput: true,
+    vaultSecretRef: 'vault://studio/google-ai-ultra',
   },
   {
     id: 'res-google-ai-pro',
-    name: 'Google AI Pro 5TB × 2 tài khoản',
+    name: 'Google AI Pro 5TB × 2',
     category: 'Lưu trữ & Hệ sinh thái',
-    quotaStatus: 'Kèm YouTube Premium',
-    verificationLabel: 'Giới hạn bậc API',
-    verificationState: 'limited',
-    expiryOrNote: 'API vẫn bậc Free — không thay được quota API.',
+    quotaSummary: 'Kèm YouTube Premium',
+    healthStatus: 'healthy',
+    lastVerifiedAt: '2026-11-28T04:00:00Z',
+    expiresAt: null,
+    warningNote: 'API vẫn bậc Free — không thay được quota API',
+    commercialAllowed: true,
+    allowedForFinalOutput: true,
+    vaultSecretRef: 'vault://studio/google-ai-pro',
   },
   {
     id: 'res-gemini-api',
-    name: 'Gemini API (key tungbipdz@gmail.com)',
+    name: 'Gemini API (Tài khoản Studio chính)',
     category: 'LLM API',
-    quotaStatus: 'Chạy được Gemini 3 Flash / 3.5 Flash / 4 Hydrogen',
-    verificationLabel: 'Neon chờ billing',
-    verificationState: 'limited',
-    expiryOrNote:
-      'Neon/Argon/Carbon quota = 0 ở bậc Free — chờ key project có billing.',
+    quotaSummary: 'Chạy 3 Flash / 3.5 Flash / 4 Hydrogen',
+    healthStatus: 'warning',
+    lastVerifiedAt: '2026-11-28T04:00:00Z',
+    expiresAt: null,
+    warningNote: 'Neon/Argon/Carbon quota 0 — chờ project có billing',
+    commercialAllowed: true,
+    allowedForFinalOutput: false,
+    vaultSecretRef: 'vault://studio/gemini-cli',
   },
   {
     id: 'res-docker-sandbox',
     name: 'Docker Sandbox',
     category: 'Hạ tầng thực thi',
-    quotaStatus: '$250 credit',
-    verificationLabel: 'Còn hiệu lực dài',
-    verificationState: 'active',
-    expiryOrNote: 'Đến 01/05/2027; chỉ việc phụ (CPU-only).',
+    quotaSummary: '$250 credit',
+    healthStatus: 'healthy',
+    lastVerifiedAt: '2026-11-28T04:00:00Z',
+    expiresAt: '2027-05-01T00:00:00Z',
+    warningNote: 'Đến 01/05/2027; chỉ việc phụ (CPU-only)',
+    commercialAllowed: true,
+    allowedForFinalOutput: true,
+    vaultSecretRef: 'vault://studio/docker-sandbox',
   },
   {
     id: 'res-vultr',
     name: 'Vultr',
     category: 'Hạ tầng đám mây',
-    quotaStatus: '$300 credit (mã FLY300VULTR)',
-    verificationLabel: 'Chưa dùng / Sắp hết hạn',
-    verificationState: 'expiring',
-    expiryOrNote:
-      'Hết hạn ~04/12/2026; chưa dùng, liên kết thẻ bị ngân hàng từ chối.',
+    quotaSummary: '$300 credit, chưa dùng',
+    healthStatus: 'warning',
+    lastVerifiedAt: '2026-11-28T04:00:00Z',
+    expiresAt: '2026-12-04T00:00:00Z',
+    warningNote: 'Hết hạn ~04/12/2026; thẻ bị ngân hàng từ chối',
+    commercialAllowed: true,
+    allowedForFinalOutput: true,
+    vaultSecretRef: 'vault://studio/vultr-cloud',
   },
 ];
 
@@ -261,54 +623,128 @@ export const STUDIO_WORKFLOW_STEPS: string[] = [
   'Giao chủ studio',
 ];
 
-export const STUDIO_HARD_RULES: string[] = [
-  'Tiếng Việt chỉ dùng ElevenLabs eleven_v4.',
-  'Giọng đọc cố định Dũng Anda cho mọi video.',
-  'Mọi tập từ tập 2 phải có nhạc nền ngay từ đầu.',
-  'Model Hydrogen không dùng cho sản phẩm cuối.',
+export const STUDIO_HARD_RULES: {
+  code: PolicyRuleCode;
+  text: string;
+}[] = [
+  {
+    code: 'RULE_VI_TTS_MODEL',
+    text: 'Tiếng Việt chỉ dùng ElevenLabs eleven_v4.',
+  },
+  {
+    code: 'RULE_VOICE_FIXED',
+    text: 'Giọng đọc cố định Dũng Anda cho mọi video.',
+  },
+  {
+    code: 'RULE_EP2_BGM',
+    text: 'Mọi tập từ tập 2 phải có nhạc nền ngay từ đầu.',
+  },
+  {
+    code: 'RULE_NO_HYDROGEN_FINAL',
+    text: 'Model Hydrogen không dùng cho sản phẩm cuối.',
+  },
 ];
 
 export const ACTION_MAPPINGS: ActionMapping[] = [
   {
     action: 'getStudio',
+    group: 'v1',
     area: 'Toàn trang / Header',
-    trigger: 'Tải ban đầu & nút Làm mới dữ liệu',
+    trigger: 'Tải ban đầu & nút "Làm mới"',
     params: '—',
-    purpose: 'Lấy toàn bộ bảng việc (jobs) và hàng chờ brief (dispatches)',
+    purpose:
+      'Tải toàn bộ dữ liệu: jobs[], dispatches[], approvals[], questions[], presences[], resources[]',
   },
   {
     action: 'addDispatch',
+    group: 'v1',
     area: 'Khu D — Quầy tiếp nhận brief',
-    trigger: 'Nút "Gửi vào hàng chờ" (form brief)',
+    trigger: 'Nút "Gửi vào hàng chờ"',
     params: '{ brief, roleKey }',
-    purpose: 'Thêm brief mới vào hàng chờ tiếp nhận và gán ghế phụ trách',
+    purpose: 'Thêm brief mới vào quầy tiếp nhận',
   },
   {
     action: 'deleteDispatch',
+    group: 'v1',
     area: 'Khu D — Quầy tiếp nhận brief',
-    trigger: 'Nút "Xóa" trên từng thẻ brief chờ',
+    trigger: 'Nút "Xóa" trên thẻ brief chờ',
     params: '{ id }',
-    purpose: 'Xóa một brief khỏi hàng chờ tiếp nhận',
+    purpose: 'Xóa brief khỏi hàng chờ',
   },
   {
     action: 'promoteDispatch',
+    group: 'v1',
     area: 'Khu D — Quầy tiếp nhận brief',
-    trigger: 'Nút "Nâng thành việc" trên từng brief chờ',
+    trigger: 'Nút "Nâng thành việc"',
     params: '{ id }',
-    purpose: 'Nâng brief thành Job đang chạy trên bảng, gán cho ghế của brief',
+    purpose: 'Nâng brief thành việc mới ở trạng thái queued',
   },
   {
     action: 'updateJobStatus',
+    group: 'v1',
     area: 'Khu C — Phòng điều phối',
-    trigger: 'Nhóm nút trạng thái (Đang chạy / Chờ duyệt / Đã xong)',
+    trigger: 'Bộ chọn/nút đổi trạng thái 6 mức',
     params: '{ id, status }',
-    purpose: 'Đổi trạng thái của một việc trên bảng điều phối',
+    purpose: 'Đổi trạng thái việc thủ công trên bảng điều phối',
   },
   {
     action: 'bumpJobProgress',
+    group: 'v1',
     area: 'Khu C — Phòng điều phối',
-    trigger: 'Nút "+1 tiến độ" trên từng việc',
+    trigger: 'Nút "+1" trên từng việc',
     params: '{ id }',
-    purpose: 'Tăng tiến độ một việc thêm 1 bước (tối đa = progressTotal)',
+    purpose: 'Tăng tiến độ +1 (tối đa = progressTotal)',
+  },
+  {
+    action: 'submitForApproval',
+    group: 'v2',
+    area: 'Worker / Muse tự gọi khi xong trạm',
+    trigger: 'Hệ thống tự động (UI chỉ hiển thị kết quả ở Khu F)',
+    params:
+      '{ jobId, fromRoleKey, suggestedNextRoleKey, summary, suggestedNextBrief, artifactIds }',
+    purpose: 'Đẩy kết quả trạm qua cổng QA và tạo thẻ ApprovalRequest ở Khu F',
+  },
+  {
+    action: 'approveAndHandoff',
+    group: 'v2',
+    area: 'Khu F — Bàn Chủ Studio',
+    trigger: 'Nút "Duyệt & Chuyển đội thi công"',
+    params: '{ approvalId, targetRoleKey, overrideBrief?, autoStart }',
+    purpose:
+      'Chủ studio duyệt thẻ chờ và tự động tạo/chuyển việc sang ghế kế tiếp',
+  },
+  {
+    action: 'requestRevision',
+    group: 'v2',
+    area: 'Khu F — Bàn Chủ Studio',
+    trigger: 'Nút "Yêu cầu sửa" + ô nhập phản hồi',
+    params: '{ approvalId, feedback }',
+    purpose:
+      'Chủ studio trả việc về trạng thái running kèm ghi chú yêu cầu chỉnh sửa',
+  },
+  {
+    action: 'raiseQuestion',
+    group: 'v2',
+    area: 'Worker tự gọi khi gặp vướng mắc',
+    trigger: 'Hệ thống tự động (UI hiển thị thẻ câu hỏi ở Khu F & dấu ? ở Khu B)',
+    params: '{ jobId, fromRoleKey, question, quickOptions, checkpointId }',
+    purpose: 'Tạo AgentQuestion mở và tạm dừng việc sang paused_for_input',
+  },
+  {
+    action: 'answerQuestion',
+    group: 'v2',
+    area: 'Khu F — Bàn Chủ Studio',
+    trigger: 'Các nút trả lời nhanh (quickOptions) hoặc ô trả lời tự do',
+    params: '{ questionId, reply }',
+    purpose:
+      'Chủ studio chốt câu trả lời, đóng câu hỏi và đưa việc về running',
+  },
+  {
+    action: 'checkResourceHealth',
+    group: 'v2',
+    area: 'Khu E — Phòng tài nguyên',
+    trigger: 'Nút "Kiểm tra nguồn AI"',
+    params: '{ providerIds: ["all"] }',
+    purpose: 'Kiểm tra tình trạng sức khỏe và hạn dùng của toàn bộ 10 nguồn AI',
   },
 ];

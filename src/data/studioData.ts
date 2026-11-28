@@ -157,6 +157,7 @@ export const INITIAL_JOBS: Job[] = [
     title: 'Tập 2 VI — Người giặt đồ ở Pompeii: viết kịch bản 20 chương',
     detail: 'Hoàn tất trọn bộ 20 chương kịch bản tiếng Việt cho tập 2.',
     roleKey: 'bien-kich',
+    nextRoleKey: 'san-xuat',
     status: 'done',
     progressDone: 20,
     progressTotal: 20,
@@ -175,6 +176,19 @@ export const INITIAL_JOBS: Job[] = [
         url: 'https://drive.google.com/drive/folders/tap-2-vi-pompeii-script',
         version: 2,
         createdAt: '2026-11-28T04:10:00Z',
+        previewChapterTitle:
+          'Chương 1: Hơi ấm buổi bình minh tại xưởng giặt Fullonica của Stephanus',
+        characterCount: 34820,
+        previewContent: `[CHƯƠNG 1 — XƯỞNG GIẶT FULLONICA CỦA STEPHANUS, NĂM 79 SCN]
+(Nhạc nền ambient ấm trầm mở nhẹ từ giây 0:00 — chuẩn luật Tập 2+ RULE_EP2_BGM)
+
+Khi mặt trời còn chưa kịp chiếu qua đỉnh núi Vesuvius, những bể đá vôi trong xưởng giặt Fullonica trên phố Via dell'Abbondanza đã bốc hơi nước ấm. Bạn là một thợ giặt vải lanh và áo choàng toga ở Pompeii. Không có tiếng bước chân vội vã, chỉ có tiếng nước chảy đều đặn từ ống dẫn nước bằng chì xuống bể ngâm đất sét trắng Creta Fullonia.
+
+[CHƯƠNG 2 — QUY TRÌNH TẨY TRẮNG BẰNG ĐẤT SÉT VÀ KIỀM TỰ NHIÊN]
+Đôi bàn tay bạn chạm vào lớp vải len dày ấm. Trong không gian tĩnh lặng của buổi sớm La Mã, từng nhịp giẫm vải trong chậu đá vang lên chậm rãi, đều như nhịp thở sâu lúc nửa đêm...
+
+[CHƯƠNG 14 — DẤU HIỆU TRO NÚI LỬA NHẸ TRÊN SÂN PHƠI (ĐÃ BỔ SUNG V2)]
+Trên giàn phơi tầng thượng, một lớp bụi mịn xám bạc lặng lẽ phủ lên những tấm vải vừa vắt khô. Không ai hoảng loạn; người thợ chỉ khẽ giũ nhẹ tấm vải và lắng nghe tiếng gió Địa Trung Hải thổi qua mái ngói đất nung...`,
       },
       {
         id: 'art-ep2-audio-preview',
@@ -183,6 +197,10 @@ export const INITIAL_JOBS: Job[] = [
         url: PREVIEW_AUDIO_DATA_URI,
         version: 2,
         createdAt: '2026-11-28T04:12:00Z',
+        previewDurationSec: 96,
+        voiceMeta: 'Giọng: Dũng Anda · Model: ElevenLabs eleven_v4 · BGM: -22 LUFS',
+        previewContent:
+          'Bản thu mẫu Chương 1 với giọng Dũng Anda trầm ấm (tốc độ đọc 0.92x cho giấc ngủ sâu), đã trộn sẵn lớp nhạc nền đàn lyre & tiếng nước chảy nhẹ ở mức -22 LUFS ngay từ giây đầu tiên.',
       },
       {
         id: 'art-ep2-drive',
@@ -191,6 +209,8 @@ export const INITIAL_JOBS: Job[] = [
         url: 'https://drive.google.com/drive/folders/tap-2-vi-pompeii',
         version: 2,
         createdAt: '2026-11-28T04:15:00Z',
+        previewContent:
+          'Thư mục bàn giao gồm: 01_KichBan_20Chuong_v2.docx, 02_AudioSample_DungAnda_eleven_v4.wav, 03_CheckList_MuseQA_Passed.json.',
       },
     ],
     qaReport: {
@@ -207,10 +227,11 @@ export const INITIAL_JOBS: Job[] = [
     detail:
       'Đọc giọng Dũng Anda bằng model eleven_v4, dựng lại video kèm nhạc nền và tải lên Drive.',
     roleKey: 'san-xuat',
+    nextRoleKey: 'kiem-chung',
     status: 'running',
-    progressDone: 0,
-    progressTotal: 0,
-    progressLabel: '',
+    progressDone: 3,
+    progressTotal: 5,
+    progressLabel: 'công đoạn',
     updatedAt: '2026-11-28T05:00:00Z',
     episodeNumber: 1,
     language: 'VI',
@@ -225,6 +246,10 @@ export const INITIAL_JOBS: Job[] = [
         url: PREVIEW_AUDIO_DATA_URI,
         version: 1,
         createdAt: '2026-11-28T04:55:00Z',
+        previewDurationSec: 84,
+        voiceMeta: 'Giọng: Dũng Anda · Model: ElevenLabs eleven_v4 · Master WAV 48kHz',
+        previewContent:
+          'Bản thu âm đầy đủ 12 chương Tập 1 VI (Thợ làm bánh thời Trung Cổ). Giọng Dũng Anda giữ nhịp đọc đều, không nhấn gắt, phù hợp tiêu chuẩn kể chuyện ru ngủ.',
       },
       {
         id: 'art-ep1-drive-wip',
@@ -233,6 +258,8 @@ export const INITIAL_JOBS: Job[] = [
         url: 'https://drive.google.com/drive/folders/tap-1-vi-tho-lam-banh',
         version: 1,
         createdAt: '2026-11-28T05:00:00Z',
+        previewContent:
+          'Timeline dựng video 1080p24: cảnh lò nướng bánh mì đá cổ, ánh lửa bập bùng chuyển cảnh mượt mỗi 45 giây.',
       },
     ],
     qaReport: {
@@ -248,6 +275,7 @@ export const INITIAL_JOBS: Job[] = [
     detail:
       'Chờ chủ studio cấp cấu hình billing ở project để mở quota cho ghế dự bị Neon.',
     roleKey: 'neon',
+    nextRoleKey: 'bien-kich',
     status: 'waiting_user',
     progressDone: 0,
     progressTotal: 0,
@@ -268,6 +296,7 @@ export const INITIAL_JOBS: Job[] = [
     title: 'Tập 1 VI: kịch bản viết lại xong — 12 chương, 29.061 ký tự',
     detail: 'Đã hoàn thiện bản viết lại đầy đủ 12 chương với 29.061 ký tự.',
     roleKey: 'bien-kich',
+    nextRoleKey: 'san-xuat',
     status: 'done',
     progressDone: 12,
     progressTotal: 12,
@@ -286,6 +315,13 @@ export const INITIAL_JOBS: Job[] = [
         url: 'https://drive.google.com/drive/folders/tap-1-vi-script',
         version: 2,
         createdAt: '2026-11-27T17:30:00Z',
+        previewChapterTitle: 'Chương 1: Men bánh mì chua lúc 3 giờ sáng tại lò nướng cổ',
+        characterCount: 29061,
+        previewContent: `[CHƯƠNG 1 — LÒ NƯỚNG BÁNH MÌ THỜI TRUNG CỔ]
+Trong căn bếp lát đá còn vương mùi tro gỗ sồi từ đêm hôm trước, bạn mở nắp hũ men cái đã ủ suốt mười hai tiếng. Tiếng bột nở khẽ tách nhẹ, hương lúa mạch đen dịu dàng lan tỏa khắp căn phòng nhỏ...
+
+[CHƯƠNG 2 — NHÀO BỘT TRÊN BÀN GỖ SỒI]
+Từng động tác gấp bột lặp đi lặp lại chậm rãi, ấm áp, đưa người nghe rời xa mọi suy nghĩ thường nhật...`,
       },
     ],
     qaReport: {
@@ -302,6 +338,7 @@ export const INITIAL_JOBS: Job[] = [
     detail:
       'Đã bàn giao đủ cả hai phiên bản tiếng Anh lên thư mục Drive "Boring History for Sleep".',
     roleKey: 'san-xuat',
+    nextRoleKey: 'kiem-chung',
     status: 'done',
     progressDone: 0,
     progressTotal: 0,
@@ -320,6 +357,8 @@ export const INITIAL_JOBS: Job[] = [
         url: 'https://drive.google.com/drive/folders/boring-history-for-sleep',
         version: 2,
         createdAt: '2026-11-27T14:20:00Z',
+        previewContent:
+          'Gồm 2 file MP4 Master (1080p, AAC 320kbps): Ep1_EN_TheMedievalBaker_CleanVoice.mp4 và Ep1_EN_TheMedievalBaker_WithAmbientBGM.mp4.',
       },
     ],
     qaReport: {
@@ -335,6 +374,7 @@ export const INITIAL_JOBS: Job[] = [
     detail:
       'Khóa quy chuẩn kiểm chứng: tiếng Việt bắt buộc dùng ElevenLabs eleven_v4 và giọng Dũng Anda.',
     roleKey: 'kiem-chung',
+    nextRoleKey: 'san-xuat',
     status: 'done',
     progressDone: 0,
     progressTotal: 0,
@@ -350,6 +390,11 @@ export const INITIAL_JOBS: Job[] = [
         url: 'https://drive.google.com/drive/folders/muse-qa-rules',
         version: 1,
         createdAt: '2026-11-26T16:10:00Z',
+        previewChapterTitle: 'Biên bản quy chuẩn chất lượng Muse QA v2.0',
+        previewContent: `1. RULE_VI_TTS_MODEL: Mọi bản thu tiếng Việt bắt buộc dùng model eleven_v4.
+2. RULE_VOICE_FIXED: Giọng đọc cố định Dũng Anda cho toàn bộ chuỗi video.
+3. RULE_EP2_BGM: Từ Tập 2 trở đi phải có nhạc nền ambient ngay từ đầu.
+4. RULE_NO_HYDROGEN_FINAL: Model Hydrogen chỉ dùng cho nghiên cứu/đề cương, cấm xuất sản phẩm cuối.`,
       },
     ],
     qaReport: {
@@ -365,6 +410,7 @@ export const INITIAL_JOBS: Job[] = [
     detail:
       'Đã hoàn tất cài đặt Gemini CLI, xác minh Hydrogen hoạt động 3/3 lượt gọi; Neon đang chờ billing.',
     roleKey: 'nghien-cuu',
+    nextRoleKey: 'bien-kich',
     status: 'done',
     progressDone: 0,
     progressTotal: 0,
@@ -380,6 +426,10 @@ export const INITIAL_JOBS: Job[] = [
         url: 'https://drive.google.com/drive/folders/hydro-cli-check',
         version: 1,
         createdAt: '2026-11-26T11:45:00Z',
+        previewChapterTitle: 'Báo cáo kết nối Hydrogen CLI & Hồ sơ sử liệu',
+        previewContent: `[TEST 1/3] Tra cứu quy trình giặt đồ Fullonica tại Pompeii (79 SCN) -> PASS (1.2s)
+[TEST 2/3] Đối chiếu thuật ngữ kiến trúc La Mã & dụng cụ lò bánh mì Trung Cổ -> PASS (1.4s)
+[TEST 3/3] Xuất khung đề cương 20 chương chuyển sang ghế Biên kịch Sol -> PASS (1.1s)`,
       },
     ],
     qaReport: {

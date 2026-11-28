@@ -8,8 +8,10 @@ import {
   deleteDispatch,
   getStudio,
   promoteDispatch,
+  raiseQuestion,
   requestRevision,
   setJobPolicyViolationsForPreview,
+  submitForApproval,
   updateJobStatus,
 } from './api/studioActions';
 import { BossDesk } from './components/BossDesk';
@@ -104,10 +106,16 @@ export default function App() {
     });
   };
 
-  const handleAddDispatch = async (brief: string, roleKey: RoleKey) => {
-    const next = await addDispatch({ brief, roleKey });
+  const handleAddDispatch = async (
+    brief: string,
+    roleKey: RoleKey,
+    nextRoleKey?: RoleKey
+  ) => {
+    const next = await addDispatch({ brief, roleKey, nextRoleKey });
     setStudio(next);
-    showNotice('Đã thêm brief mới vào hàng chờ tiếp nhận (addDispatch).');
+    showNotice(
+      `Đã thêm brief mới vào hàng chờ tiếp nhận với chuỗi bàn giao ${roleKey} → ${nextRoleKey ?? 'san-xuat'} (addDispatch).`
+    );
   };
 
   const handleDeleteDispatch = async (id: string) => {
@@ -120,7 +128,7 @@ export default function App() {
     const next = await promoteDispatch({ id });
     setStudio(next);
     showNotice(
-      'Đã nâng brief thành việc mới ở trạng thái Đang xếp hàng — queued (promoteDispatch).'
+      'Đã nâng brief thành việc mới ở trạng thái Đang xếp hàng — queued kèm chuỗi bàn giao Agent A → B (promoteDispatch).'
     );
   };
 
@@ -136,6 +144,34 @@ export default function App() {
     showNotice('Đã tăng tiến độ công việc thêm 1 bước (bumpJobProgress).');
   };
 
+  const handleSubmitForApproval = async (params: {
+    jobId: string;
+    fromRoleKey: RoleKey;
+    suggestedNextRoleKey: RoleKey;
+    summary: string;
+    suggestedNextBrief: string;
+    artifactIds: string[];
+  }) => {
+    const next = await submitForApproval(params);
+    setStudio(next);
+    showNotice(
+      `Ghế ${params.fromRoleKey} đã trình kết quả lên Bàn Chủ Studio (Khu F) để xem/nghe thử và duyệt bàn giao sang ${params.suggestedNextRoleKey} (submitForApproval).`
+    );
+  };
+
+  const handleRaiseQuestion = async (params: {
+    jobId: string;
+    fromRoleKey: RoleKey;
+    question: string;
+    quickOptions: string[];
+  }) => {
+    const next = await raiseQuestion(params);
+    setStudio(next);
+    showNotice(
+      `Ghế ${params.fromRoleKey} đã gửi câu hỏi nóng lên Bàn Chủ Studio (Khu F) và tạm dừng việc chờ chỉ đạo (raiseQuestion).`
+    );
+  };
+
   const handleApproveAndHandoff = async (params: {
     approvalId: string;
     targetRoleKey: RoleKey;
@@ -145,7 +181,7 @@ export default function App() {
     const next = await approveAndHandoff(params);
     setStudio(next);
     showNotice(
-      `Đã duyệt & bàn giao việc sang ghế ${params.targetRoleKey} (approveAndHandoff · autoStart: ${String(params.autoStart)}).`
+      `Đã duyệt & bàn giao việc sang ghế ${params.targetRoleKey} tiếp quản (approveAndHandoff · autoStart: ${String(params.autoStart)}).`
     );
   };
 
@@ -326,7 +362,7 @@ export default function App() {
               />
             )}
 
-            {/* 4. KHU C — PHÒNG ĐIỀU PHỐI (Bảng việc 6 trạng thái + revisionCount + artifacts + qaReport) */}
+            {/* 4. KHU C — PHÒNG ĐIỀU PHỐI (Bảng việc 6 trạng thái + revisionCount + artifacts + qaReport + Agent A -> B) */}
             {(activeZone === 'all' || activeZone === 'khu-c') && (
               <DispatchBoard
                 jobs={jobs}
@@ -336,6 +372,8 @@ export default function App() {
                   void handleUpdateJobStatus(id, status)
                 }
                 onBumpJobProgress={(id) => void handleBumpJobProgress(id)}
+                onSubmitForApproval={handleSubmitForApproval}
+                onRaiseQuestion={handleRaiseQuestion}
               />
             )}
 

@@ -1,17 +1,27 @@
+import { useState } from 'react';
 import {
+  ArrowRight,
+  BookOpen,
+  ExternalLink,
   FileCheck2,
+  FileText,
+  HelpCircle,
   Plus,
   RotateCcw,
+  Send,
   ShieldAlert,
   ShieldCheck,
+  Volume2,
 } from 'lucide-react';
-import { SEAT_BY_KEY } from '../data/studioData';
-import type { Job, JobStatus } from '../types/studio';
+import { SEAT_BY_KEY, SEATS } from '../data/studioData';
+import type { Job, JobStatus, RoleKey } from '../types/studio';
 import {
   ALL_JOB_STATUSES,
+  buildRelayHandoffProposal,
   calculateProgressPercent,
   canBumpJobProgress,
   formatShortDateVi,
+  getDefaultNextRoleKey,
   groupJobsByStatus,
 } from '../utils/studioLogic';
 import { JOB_STATUS_META, StatusBadge } from './StatusBadge';
@@ -24,6 +34,20 @@ interface DispatchBoardProps {
   onChangeFilter: (filter: BoardFilter) => void;
   onUpdateJobStatus: (id: string, status: JobStatus) => void;
   onBumpJobProgress: (id: string) => void;
+  onSubmitForApproval: (params: {
+    jobId: string;
+    fromRoleKey: RoleKey;
+    suggestedNextRoleKey: RoleKey;
+    summary: string;
+    suggestedNextBrief: string;
+    artifactIds: string[];
+  }) => Promise<void>;
+  onRaiseQuestion: (params: {
+    jobId: string;
+    fromRoleKey: RoleKey;
+    question: string;
+    quickOptions: string[];
+  }) => Promise<void>;
 }
 
 const GROUP_ORDER: {
@@ -75,7 +99,17 @@ export function DispatchBoard({
   onChangeFilter,
   onUpdateJobStatus,
   onBumpJobProgress,
+  onSubmitForApproval,
+  onRaiseQuestion,
 }: DispatchBoardProps) {
+  const [expandedPreviewJobId, setExpandedPreviewJobId] = useState<
+    string | null
+  >(null);
+  const [relayOverrides, setRelayOverrides] = useState<
+    Record<string, RoleKey>
+  >({});
+  const [busyJobId, setBusyJobId] = useState<string | null>(null);
+
   const grouped = groupJobsByStatus(jobs);
 
   const filterTabs: { id: BoardFilter; label: string; count: number }[] = [
@@ -111,6 +145,46 @@ export function DispatchBoard({
         )
       : GROUP_ORDER.filter((g) => g.status === activeFilter);
 
+  const handleRelaySubmitForApproval = async (job: Job) => {
+    const nextSeat =
+      relayOverrides[job.id] ??
+      job.nextRoleKey ??
+      getDefaultNextRoleKey(job.roleKey);
+    const proposal = buildRelayHandoffProposal(job, nextSeat);
+    setBusyJobId(job.id);
+    try {
+      await onSubmitForApproval({
+        jobId: job.id,
+        fromRoleKey: job.roleKey,
+        suggestedNextRoleKey: proposal.suggestedNextRoleKey,
+        summary: proposal.summary,
+        suggestedNextBrief: proposal.suggestedNextBrief,
+        artifactIds: job.artifacts.map((a) => a.id),
+      });
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handleTriggerHotQuestion = async (job: Job) => {
+    setBusyJobId(job.id);
+    try {
+      const seat = SEAT_BY_KEY[job.roleKey];
+      await onRaiseQuestion({
+        jobId: job.id,
+        fromRoleKey: job.roleKey,
+        question: `${seat?.name ?? job.roleKey} xin ý kiến về "${job.title}": Chủ studio muốn ưu tiên nhịp kể chậm sâu (-22 LUFS) hay xuất kèm bản đề cương tóm tắt chương trước khi chuyển giao?`,
+        quickOptions: [
+          'Ưu tiên nhịp kể chậm sâu (-22 LUFS) & chuyển giao ngay',
+          'Xuất kèm bản tóm tắt chương lên Drive rồi trình duyệt',
+          'Giữ nguyên cấu hình chuẩn của Studio',
+        ],
+      });
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
   return (
     <section
       id="khu-c"
@@ -127,11 +201,8 @@ export function DispatchBoard({
             id="heading-khu-c"
             className="text-sm font-bold tracking-tight text-slate-900 sm:text-base dark:text-slate-50"
           >
-            Phòng điều phối — Máy trạng thái 6 mức &amp; Cổng QA
+            Phòng điều phối — Máy trạng thái 6 mức · Xem hiện vật &amp; Chuyển giao Agent A → B
           </h2>
-          <span className="hidden text-xs text-slate-400 2xl:inline dark:text-slate-500">
-            (updateJobStatus · bumpJobProgress)
-          </span>
         </div>
 
         {/* 6-State Segmented Filter Control */}
@@ -192,6 +263,11 @@ export function DispatchBoard({
                 <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
                   {items.map((job) => {
                     const seat = SEAT_BY_KEY[job.roleKey];
+                    const nextSeatKey =
+                      relayOverrides[job.id] ??
+                      job.nextRoleKey ??
+                      getDefaultNextRoleKey(job.roleKey);
+                    const nextSeat = SEAT_BY_KEY[nextSeatKey];
                     const percent = calculateProgressPercent(job);
                     const bumpable = canBumpJobProgress(job);
                     const artifacts = job.artifacts ?? [];
@@ -205,192 +281,359 @@ export function DispatchBoard({
                       violations: [],
                     };
                     const hasViolations = qaReport.violations.length > 0;
+                    const isPreviewOpen = expandedPreviewJobId === job.id;
+                    const isBusy = busyJobId === job.id;
 
                     return (
                       <article
                         key={job.id}
                         data-testid={`job-card-${job.id}`}
-                        className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-slate-50/60 sm:px-5 lg:flex-row lg:items-start lg:justify-between dark:hover:bg-slate-800/30"
+                        className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-slate-50/60 sm:px-5 dark:hover:bg-slate-800/30"
                       >
-                        {/* Left: Job Info + V2 Badges (revisionCount, artifacts, qaReport) */}
-                        <div className="min-w-0 flex-1 space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <StatusBadge variant={job.status} />
-                            <span className="font-medium text-slate-700 dark:text-slate-200">
-                              {seat?.name ?? job.roleKey}
-                            </span>
-                            <span className="font-mono text-slate-400 dark:text-slate-500">
-                              ({job.roleKey})
-                            </span>
-                            {job.episodeNumber && (
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                                Tập {job.episodeNumber}
-                                {job.language ? ` · ${job.language}` : ''}
-                              </span>
-                            )}
-                            <span className="text-slate-400 tabular-nums dark:text-slate-500">
-                              · {formatShortDateVi(job.updatedAt)}
-                            </span>
-                          </div>
-
-                          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
-                            {job.title}
-                          </h3>
-                          <p className="text-xs text-slate-600 dark:text-slate-400">
-                            {job.detail}
-                          </p>
-
-                          {/* V2 Metadata Strip: Revision Count + Artifacts + QA Report Badge */}
-                          <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
-                            <span
-                              data-testid={`job-revision-${job.id}`}
-                              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300"
-                            >
-                              <RotateCcw
-                                className="h-3 w-3"
-                                aria-hidden="true"
-                              />
-                              <span>Số lần sửa: {job.revisionCount ?? 0}</span>
-                            </span>
-
-                            <span
-                              data-testid={`job-artifacts-${job.id}`}
-                              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300"
-                            >
-                              <FileCheck2
-                                className="h-3 w-3"
-                                aria-hidden="true"
-                              />
-                              <span>
-                                Hiện vật: {artifacts.length}
-                                {latestVersion !== null
-                                  ? ` (mới nhất v${latestVersion})`
-                                  : ''}
-                              </span>
-                            </span>
-
-                            {hasViolations ? (
-                              <span
-                                data-testid={`job-qa-badge-${job.id}`}
-                                className="inline-flex items-center gap-1 rounded border border-red-300 bg-red-50 px-2 py-0.5 font-medium text-red-800 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300"
-                              >
-                                <ShieldAlert
-                                  className="h-3 w-3"
+                        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                          {/* Left: Job Info + V2 Badges + Relay Chain */}
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              <StatusBadge variant={job.status} />
+                              <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                                <span>{seat?.name ?? job.roleKey}</span>
+                                <ArrowRight
+                                  className="h-3 w-3 text-slate-400"
                                   aria-hidden="true"
                                 />
-                                <span>
-                                  Vi phạm QA:{' '}
-                                  {qaReport.violations
-                                    .map((v) => v.code)
-                                    .join(', ')}
+                                <span className="text-[#1E3A5F] dark:text-sky-400">
+                                  Tiếp quản: {nextSeat?.shortTitle ?? nextSeatKey}
                                 </span>
                               </span>
-                            ) : (
-                              <span
-                                data-testid={`job-qa-badge-${job.id}`}
-                                className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50/70 px-2 py-0.5 font-medium text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
-                              >
-                                <ShieldCheck
-                                  className="h-3 w-3"
-                                  aria-hidden="true"
-                                />
-                                <span>
-                                  QA Đạt ({qaReport.checkedBy})
+                              {job.episodeNumber && (
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                  Tập {job.episodeNumber}
+                                  {job.language ? ` · ${job.language}` : ''}
                                 </span>
-                              </span>
-                            )}
-                          </div>
-
-                          {(percent !== null ||
-                            job.status === 'running' ||
-                            job.status === 'queued') && (
-                            <div className="flex max-w-md items-center gap-3 pt-1">
-                              <div
-                                className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"
-                                role="progressbar"
-                                aria-label={`Tiến độ công việc ${job.title}`}
-                                aria-valuemin={0}
-                                aria-valuemax={
-                                  percent !== null ? job.progressTotal : 100
-                                }
-                                aria-valuenow={
-                                  percent !== null ? job.progressDone : 35
-                                }
-                              >
-                                <div
-                                  className={`h-full rounded-full transition-all duration-200 ${
-                                    job.status === 'running'
-                                      ? 'bg-emerald-600 dark:bg-emerald-500'
-                                      : job.status === 'queued'
-                                        ? 'bg-sky-500 dark:bg-sky-400'
-                                        : 'bg-slate-500 dark:bg-slate-400'
-                                  }`}
-                                  style={{
-                                    width:
-                                      percent !== null
-                                        ? `${percent}%`
-                                        : job.status === 'queued'
-                                          ? '10%'
-                                          : '35%',
-                                  }}
-                                />
-                              </div>
-                              <span className="font-mono text-xs font-medium text-slate-700 tabular-nums shrink-0 dark:text-slate-300">
-                                {percent !== null
-                                  ? `${job.progressDone}/${job.progressTotal} ${job.progressLabel}`
-                                  : job.status === 'queued'
-                                    ? 'Chờ chạy'
-                                    : 'Đang xử lý'}
+                              )}
+                              <span className="text-slate-400 tabular-nums dark:text-slate-500">
+                                · {formatShortDateVi(job.updatedAt)}
                               </span>
                             </div>
-                          )}
-                        </div>
 
-                        {/* Right: 6-Status Selector + Bump Progress Action */}
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <label className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                            <span className="sr-only">
-                              Đổi trạng thái cho {job.title}
-                            </span>
-                            <select
-                              aria-label={`Đổi trạng thái cho ${job.title}`}
-                              data-action="updateJobStatus"
-                              value={job.status}
-                              onChange={(e) =>
-                                onUpdateJobStatus(
-                                  job.id,
-                                  e.target.value as JobStatus
-                                )
+                            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
+                              {job.title}
+                            </h3>
+                            <p className="text-xs text-slate-600 dark:text-slate-400">
+                              {job.detail}
+                            </p>
+
+                            {/* V2 Metadata Strip: Revision Count + Artifacts + QA Report Badge */}
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
+                              <span
+                                data-testid={`job-revision-${job.id}`}
+                                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300"
+                              >
+                                <RotateCcw
+                                  className="h-3 w-3"
+                                  aria-hidden="true"
+                                />
+                                <span>Số lần sửa: {job.revisionCount ?? 0}</span>
+                              </span>
+
+                              <span
+                                data-testid={`job-artifacts-${job.id}`}
+                                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300"
+                              >
+                                <FileCheck2
+                                  className="h-3 w-3"
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  Hiện vật: {artifacts.length}
+                                  {latestVersion !== null
+                                    ? ` (mới nhất v${latestVersion})`
+                                    : ''}
+                                </span>
+                              </span>
+
+                              {artifacts.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedPreviewJobId(
+                                      isPreviewOpen ? null : job.id
+                                    )
+                                  }
+                                  data-testid={`btn-job-preview-${job.id}`}
+                                  className="inline-flex items-center gap-1 rounded border border-[#1E3A5F]/30 bg-sky-50/70 px-2 py-0.5 font-semibold text-[#1E3A5F] transition-colors hover:bg-sky-100/80 dark:border-sky-500/40 dark:bg-sky-950/40 dark:text-sky-300"
+                                >
+                                  <BookOpen
+                                    className="h-3 w-3"
+                                    aria-hidden="true"
+                                  />
+                                  <span>
+                                    {isPreviewOpen
+                                      ? 'Đóng xem & nghe thử'
+                                      : 'Xem & nghe thử hiện vật'}
+                                  </span>
+                                </button>
+                              )}
+
+                              {hasViolations ? (
+                                <span
+                                  data-testid={`job-qa-badge-${job.id}`}
+                                  className="inline-flex items-center gap-1 rounded border border-red-300 bg-red-50 px-2 py-0.5 font-medium text-red-800 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300"
+                                >
+                                  <ShieldAlert
+                                    className="h-3 w-3"
+                                    aria-hidden="true"
+                                  />
+                                  <span>
+                                    Vi phạm QA:{' '}
+                                    {qaReport.violations
+                                      .map((v) => v.code)
+                                      .join(', ')}
+                                  </span>
+                                </span>
+                              ) : (
+                                <span
+                                  data-testid={`job-qa-badge-${job.id}`}
+                                  className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50/70 px-2 py-0.5 font-medium text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                >
+                                  <ShieldCheck
+                                    className="h-3 w-3"
+                                    aria-hidden="true"
+                                  />
+                                  <span>QA Đạt ({qaReport.checkedBy})</span>
+                                </span>
+                              )}
+                            </div>
+
+                            {(percent !== null ||
+                              job.status === 'running' ||
+                              job.status === 'queued') && (
+                              <div className="flex max-w-md items-center gap-3 pt-1">
+                                <div
+                                  className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"
+                                  role="progressbar"
+                                  aria-label={`Tiến độ công việc ${job.title}`}
+                                  aria-valuemin={0}
+                                  aria-valuemax={
+                                    percent !== null ? job.progressTotal : 100
+                                  }
+                                  aria-valuenow={
+                                    percent !== null ? job.progressDone : 35
+                                  }
+                                >
+                                  <div
+                                    className={`h-full rounded-full transition-all duration-200 ${
+                                      job.status === 'running'
+                                        ? 'bg-emerald-600 dark:bg-emerald-500'
+                                        : job.status === 'queued'
+                                          ? 'bg-sky-500 dark:bg-sky-400'
+                                          : 'bg-slate-500 dark:bg-slate-400'
+                                    }`}
+                                    style={{
+                                      width:
+                                        percent !== null
+                                          ? `${percent}%`
+                                          : job.status === 'queued'
+                                            ? '10%'
+                                            : '35%',
+                                    }}
+                                  />
+                                </div>
+                                <span className="font-mono text-xs font-medium text-slate-700 tabular-nums shrink-0 dark:text-slate-300">
+                                  {percent !== null
+                                    ? `${job.progressDone}/${job.progressTotal} ${job.progressLabel}`
+                                    : job.status === 'queued'
+                                      ? 'Chờ chạy'
+                                      : 'Đang xử lý'}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Right: 6-Status Selector + Bump Progress + Agent A -> Agent B Relay Submission */}
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <label className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                              <span className="sr-only">
+                                Đổi trạng thái cho {job.title}
+                              </span>
+                              <select
+                                aria-label={`Đổi trạng thái cho ${job.title}`}
+                                data-action="updateJobStatus"
+                                value={job.status}
+                                onChange={(e) =>
+                                  onUpdateJobStatus(
+                                    job.id,
+                                    e.target.value as JobStatus
+                                  )
+                                }
+                                className="min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-800 focus:border-[#1E3A5F] focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                              >
+                                {ALL_JOB_STATUSES.map((st) => (
+                                  <option key={st} value={st}>
+                                    {JOB_STATUS_META[st].label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+
+                            <button
+                              type="button"
+                              disabled={!bumpable}
+                              data-action="bumpJobProgress"
+                              title={
+                                bumpable
+                                  ? 'Action: bumpJobProgress (+1 bước)'
+                                  : job.progressTotal <= 0
+                                    ? 'Action: bumpJobProgress (việc chưa chia bước)'
+                                    : 'Action: bumpJobProgress (đã đạt tối đa)'
                               }
-                              className="min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-800 focus:border-[#1E3A5F] focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                              aria-label={`Tăng 1 tiến độ cho "${job.title}"`}
+                              onClick={() => onBumpJobProgress(job.id)}
+                              className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 whitespace-nowrap shrink-0 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                             >
-                              {ALL_JOB_STATUSES.map((st) => (
-                                <option key={st} value={st}>
-                                  {JOB_STATUS_META[st].label}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
+                              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>+1 {job.progressLabel || 'tiến độ'}</span>
+                            </button>
 
-                          <button
-                            type="button"
-                            disabled={!bumpable}
-                            data-action="bumpJobProgress"
-                            title={
-                              bumpable
-                                ? 'Action: bumpJobProgress (+1 bước)'
-                                : job.progressTotal <= 0
-                                  ? 'Action: bumpJobProgress (việc chưa chia bước)'
-                                  : 'Action: bumpJobProgress (đã đạt tối đa)'
-                            }
-                            aria-label={`Tăng 1 tiến độ cho "${job.title}"`}
-                            onClick={() => onBumpJobProgress(job.id)}
-                            className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 whitespace-nowrap shrink-0 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                          >
-                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>+1 {job.progressLabel || 'tiến độ'}</span>
-                          </button>
+                            {/* Select Target Agent B & Submit for Approval (submitForApproval) */}
+                            <div className="flex items-center gap-1 rounded-lg border border-amber-300/80 bg-amber-50/60 p-0.5 dark:border-amber-700/60 dark:bg-amber-950/25">
+                              <select
+                                aria-label={`Chọn Agent B tiếp quản sau khi ${job.title} hoàn thành`}
+                                value={nextSeatKey}
+                                onChange={(e) =>
+                                  setRelayOverrides((prev) => ({
+                                    ...prev,
+                                    [job.id]: e.target.value as RoleKey,
+                                  }))
+                                }
+                                className="min-h-[30px] rounded-md border-0 bg-transparent px-2 py-0.5 text-[11px] font-semibold text-amber-950 focus:outline-none dark:text-amber-200"
+                              >
+                                {SEATS.map((s) => (
+                                  <option key={s.roleKey} value={s.roleKey}>
+                                    → {s.shortTitle} ({s.agentName})
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                data-action="submitForApproval"
+                                data-testid={`btn-submit-approval-${job.id}`}
+                                title="Action: submitForApproval (Agent A xong trạm -> Trình Chủ Studio xem/nghe & bàn giao sang Agent B)"
+                                onClick={() =>
+                                  void handleRelaySubmitForApproval(job)
+                                }
+                                className="inline-flex min-h-[30px] items-center gap-1 rounded-md bg-[#1E3A5F] px-2.5 py-1 text-[11px] font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#162d4b] disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
+                              >
+                                <Send className="h-3 w-3" aria-hidden="true" />
+                                <span>Trình duyệt &amp; Chuyển ghế</span>
+                              </button>
+                            </div>
+
+                            {job.status === 'running' && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                data-action="raiseQuestion"
+                                data-testid={`btn-raise-question-${job.id}`}
+                                title="Action: raiseQuestion (Đội thi công gửi câu hỏi nóng lên Bàn Chủ Studio)"
+                                onClick={() => void handleTriggerHotQuestion(job)}
+                                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-orange-300 bg-orange-50 px-2.5 py-1 text-xs font-medium text-orange-900 whitespace-nowrap transition-colors hover:bg-orange-100 disabled:opacity-50 dark:border-orange-800 dark:bg-orange-950/40 dark:text-orange-200"
+                              >
+                                <HelpCircle
+                                  className="h-3.5 w-3.5"
+                                  aria-hidden="true"
+                                />
+                                <span>Hỏi chủ</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
+
+                        {/* Expandable Inline Artifact Reader & Audio Preview inside DispatchBoard */}
+                        {isPreviewOpen && artifacts.length > 0 && (
+                          <div
+                            data-testid={`job-preview-drawer-${job.id}`}
+                            className="mt-1 space-y-2 rounded-xl border border-slate-200 bg-slate-50/90 p-3 dark:border-slate-800 dark:bg-slate-950/70"
+                          >
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                Hiện vật trạm {seat?.name ?? job.roleKey} — Xem kịch bản &amp; Nghe thử trực tiếp
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setExpandedPreviewJobId(null)}
+                                className="text-xs font-medium text-slate-500 hover:underline"
+                              >
+                                Đóng
+                              </button>
+                            </div>
+                            <div className="space-y-2">
+                              {artifacts.map((art) => (
+                                <div
+                                  key={art.id}
+                                  className="rounded-lg border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900"
+                                >
+                                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                                    <div className="flex items-center gap-2">
+                                      {art.type === 'audio_preview' ? (
+                                        <Volume2
+                                          className="h-4 w-4 text-emerald-600"
+                                          aria-hidden="true"
+                                        />
+                                      ) : (
+                                        <FileText
+                                          className="h-4 w-4 text-[#1E3A5F] dark:text-sky-400"
+                                          aria-hidden="true"
+                                        />
+                                      )}
+                                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                        {art.label}
+                                      </span>
+                                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                        v{art.version}
+                                      </span>
+                                    </div>
+                                    {art.type === 'audio_preview' ? (
+                                      <audio
+                                        controls
+                                        preload="metadata"
+                                        src={art.url}
+                                        aria-label={`Nghe thử ${art.label}`}
+                                        className="h-8 w-full max-w-[230px]"
+                                      />
+                                    ) : (
+                                      <a
+                                        href={art.url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex items-center gap-1 font-medium text-[#1E3A5F] hover:underline dark:text-sky-400"
+                                      >
+                                        <span>Mở Drive</span>
+                                        <ExternalLink
+                                          className="h-3 w-3"
+                                          aria-hidden="true"
+                                        />
+                                      </a>
+                                    )}
+                                  </div>
+
+                                  {art.voiceMeta && (
+                                    <p className="mt-1.5 font-mono text-[11px] text-emerald-800 dark:text-emerald-300">
+                                      {art.voiceMeta}
+                                    </p>
+                                  )}
+
+                                  {art.previewContent && (
+                                    <pre className="mt-2 max-h-40 overflow-y-auto rounded border border-slate-100 bg-slate-50 p-2.5 font-sans text-xs leading-relaxed whitespace-pre-wrap text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
+                                      {art.previewContent}
+                                    </pre>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </article>
                     );
                   })}

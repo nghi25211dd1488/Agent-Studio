@@ -2,7 +2,10 @@ import { useState } from 'react';
 import {
   AlertOctagon,
   ArrowRight,
+  BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   FileText,
   HelpCircle,
@@ -11,6 +14,7 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Volume2,
 } from 'lucide-react';
 import { SEAT_BY_KEY, SEATS } from '../data/studioData';
@@ -47,6 +51,27 @@ interface BossDeskProps {
   ) => Promise<void>;
 }
 
+const REVISION_QUICK_PRESETS: Record<RoleKey, string[]> = {
+  'bien-kich': [
+    'Giãn nhịp câu chậm hơn 15% ở Chương 1–3 để vào giấc ngủ êm hơn',
+    'Bổ sung thêm chi tiết âm thanh môi trường (tiếng nước chảy, gió đêm)',
+    'Lược bỏ các từ ngữ kịch tính, giữ giọng kể đều và thư giãn',
+  ],
+  'nghien-cuu': [
+    'Bổ sung thêm 5 chi tiết đời sống thường nhật có thật trong sử liệu',
+    'Kiểm tra lại niên đại và tên dụng cụ nghề cổ cho chính xác 100%',
+  ],
+  'san-xuat': [
+    'Hạ nhạc nền ambient xuống -22 LUFS để giọng Dũng Anda rõ và ấm hơn',
+    'Kiểm tra lại model eleven_v4 ở các câu chuyển chương tránh hụt hơi',
+    'Đồng bộ lại ánh sáng cảnh dựng tối dịu phù hợp xem ban đêm',
+  ],
+  'kiem-chung': [
+    'Rà soát lại 4 luật cứng Studio và kiểm tra đủ link thư mục Drive',
+  ],
+  neon: ['Chờ mở khóa billing project trước khi phân bổ tác vụ'],
+};
+
 function ApprovalCard({
   approval,
   sourceJob,
@@ -69,13 +94,27 @@ function ApprovalCard({
   const [autoStart, setAutoStart] = useState<boolean>(true);
   const [showRevisionBox, setShowRevisionBox] = useState<boolean>(false);
   const [revisionFeedback, setRevisionFeedback] = useState<string>('');
+  const [expandedArtifactId, setExpandedArtifactId] = useState<string | null>(
+    () => {
+      // Automatically open the first artifact with previewContent so the Boss can read/listen right away
+      const jobArts = sourceJob?.artifacts ?? [];
+      const firstPreview = jobArts.find(
+        (a) => approval.artifactIds.includes(a.id) && Boolean(a.previewContent)
+      );
+      return firstPreview?.id ?? null;
+    }
+  );
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const fromSeat = SEAT_BY_KEY[approval.fromRoleKey];
-  const artifacts = (sourceJob?.artifacts ?? []).filter((art) =>
+  const targetSeat = SEAT_BY_KEY[targetRoleKey];
+  const allJobArtifacts = sourceJob?.artifacts ?? [];
+  const matchedArtifacts = allJobArtifacts.filter((art) =>
     approval.artifactIds.includes(art.id)
   );
+  const artifacts =
+    matchedArtifacts.length > 0 ? matchedArtifacts : allJobArtifacts;
 
   // Combine sourceJob.qaReport.violations + live policy gate check on targetRoleKey & overrideBrief
   const liveViolations = validateStudioPolicy({
@@ -85,6 +124,28 @@ function ApprovalCard({
   });
   const hasViolation = liveViolations.length > 0;
   const hasJobViolation = (sourceJob?.qaReport.violations.length ?? 0) > 0;
+  const revisionPresets =
+    REVISION_QUICK_PRESETS[approval.fromRoleKey] ??
+    REVISION_QUICK_PRESETS['bien-kich'];
+
+  const handleSelectRelayTarget = (nextRole: RoleKey) => {
+    setTargetRoleKey(nextRole);
+    const epNum = sourceJob?.episodeNumber ?? 2;
+    const lang = sourceJob?.language ?? 'VI';
+    if (nextRole === 'san-xuat') {
+      setOverrideBrief(
+        `Tập ${epNum} ${lang} — Tiếp quản từ ${approval.fromRoleKey} ("${approval.title}"): đọc giọng Dũng Anda (eleven_v4) + nhạc nền ngay từ đầu + dựng video → Drive`
+      );
+    } else if (nextRole === 'kiem-chung') {
+      setOverrideBrief(
+        `Tập ${epNum} ${lang} — Nghiệm thu cổng chất lượng Muse QA (4 luật cứng) & kiểm tra bản xuất Drive cho "${approval.title}"`
+      );
+    } else if (nextRole === 'bien-kich') {
+      setOverrideBrief(
+        `Tập ${epNum} ${lang} — Viết/chỉnh sửa kịch bản chi tiết từ hồ sơ "${approval.title}"`
+      );
+    }
+  };
 
   const handleApprove = async () => {
     if (hasViolation) return;
@@ -136,17 +197,18 @@ function ApprovalCard({
       className="flex flex-col justify-between rounded-xl border border-amber-300/90 bg-amber-50/30 p-4 sm:p-5 dark:border-amber-700/70 dark:bg-amber-950/15"
     >
       <div className="space-y-3.5">
-        {/* Top Metadata & QA Gate Status */}
+        {/* Top Metadata & Visual Relay Pipeline Badge (Agent A -> Boss -> Agent B) */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-100/80 px-2 py-0.5 font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-900/50 dark:text-amber-200">
               Thẻ chờ duyệt
             </span>
-            <span className="font-medium text-slate-700 dark:text-slate-200">
-              Từ: {fromSeat?.name ?? approval.fromRoleKey}
-            </span>
-            <span className="font-mono text-slate-400 dark:text-slate-500">
-              ({approval.fromRoleKey})
+            <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 font-semibold text-slate-800 shadow-2xs dark:bg-slate-900 dark:text-slate-100">
+              <span>{fromSeat?.name ?? approval.fromRoleKey}</span>
+              <ArrowRight className="h-3 w-3 text-amber-600" aria-hidden="true" />
+              <span className="text-[#1E3A5F] dark:text-sky-400">
+                {targetSeat?.name ?? targetRoleKey}
+              </span>
             </span>
             <span className="text-slate-400 tabular-nums dark:text-slate-500">
               · {formatShortDateVi(approval.createdAt)}
@@ -230,74 +292,147 @@ function ApprovalCard({
           </div>
         )}
 
-        {/* Khu hiện vật (Artifacts: inline audio preview + Drive links + version badge) */}
+        {/* Khu hiện vật: Xem kịch bản & Nghe thử trực tiếp trước khi phê duyệt */}
         <div className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-          <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-            Hiện vật đính kèm ({artifacts.length})
-          </p>
-          <div className="mt-2 space-y-2">
-            {artifacts.map((art) => (
-              <div
-                key={art.id}
-                className="flex flex-col gap-2 rounded-md border border-slate-100 bg-slate-50/80 px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-950/60"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  {art.type === 'audio_preview' ? (
-                    <Volume2
-                      className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <FileText
-                      className="h-4 w-4 shrink-0 text-[#1E3A5F] dark:text-sky-400"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span className="truncate font-medium text-slate-800 dark:text-slate-200">
-                    {art.label}
-                  </span>
-                  <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 shrink-0 dark:bg-slate-800 dark:text-slate-300">
-                    v{art.version}
-                  </span>
-                </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Xem &amp; Nghe thử hiện vật trước khi phê duyệt ({artifacts.length})
+            </p>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              Bấm “Xem nội dung” để đọc bản thảo hoặc bấm Play để nghe giọng đọc
+            </span>
+          </div>
 
-                {art.type === 'audio_preview' ? (
-                  <audio
-                    controls
-                    preload="metadata"
-                    src={art.url}
-                    aria-label={`Nghe thử ${art.label}`}
-                    className="h-8 w-full max-w-[230px] shrink-0"
-                  />
-                ) : (
-                  <a
-                    href={art.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-[#1E3A5F] hover:underline shrink-0 dark:text-sky-400"
-                  >
-                    <span>Mở Drive</span>
-                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                  </a>
-                )}
-              </div>
-            ))}
+          <div className="mt-2.5 space-y-2.5">
+            {artifacts.map((art) => {
+              const isExpanded = expandedArtifactId === art.id;
+              return (
+                <div
+                  key={art.id}
+                  className="overflow-hidden rounded-lg border border-slate-200/90 bg-slate-50/80 text-xs dark:border-slate-800 dark:bg-slate-950/60"
+                >
+                  <div className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {art.type === 'audio_preview' ? (
+                        <Volume2
+                          className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <FileText
+                          className="h-4 w-4 shrink-0 text-[#1E3A5F] dark:text-sky-400"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="truncate font-semibold text-slate-800 dark:text-slate-200">
+                        {art.label}
+                      </span>
+                      <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 shrink-0 dark:bg-slate-800 dark:text-slate-300">
+                        v{art.version}
+                      </span>
+                      {art.characterCount && (
+                        <span className="hidden rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] text-blue-800 sm:inline dark:bg-blue-950/60 dark:text-blue-300">
+                          {art.characterCount.toLocaleString('vi-VN')} ký tự
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {art.type === 'audio_preview' && (
+                        <audio
+                          controls
+                          preload="metadata"
+                          src={art.url}
+                          aria-label={`Nghe thử ${art.label}`}
+                          className="h-8 w-full max-w-[220px] shrink-0"
+                        />
+                      )}
+
+                      {art.previewContent && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedArtifactId(isExpanded ? null : art.id)
+                          }
+                          aria-expanded={isExpanded}
+                          data-testid={`btn-preview-artifact-${art.id}`}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          <BookOpen className="h-3 w-3" aria-hidden="true" />
+                          <span>
+                            {isExpanded ? 'Thu gọn bản xem' : 'Xem nội dung'}
+                          </span>
+                          {isExpanded ? (
+                            <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                          ) : (
+                            <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                          )}
+                        </button>
+                      )}
+
+                      {art.type !== 'audio_preview' && (
+                        <a
+                          href={art.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-[#1E3A5F] hover:underline shrink-0 dark:text-sky-400"
+                        >
+                          <span>Mở Drive</span>
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Voice / Audio metadata bar */}
+                  {art.voiceMeta && (
+                    <div className="border-t border-slate-200/70 bg-emerald-50/50 px-3 py-1.5 font-mono text-[11px] text-emerald-900 dark:border-slate-800 dark:bg-emerald-950/25 dark:text-emerald-300">
+                      {art.voiceMeta}
+                    </div>
+                  )}
+
+                  {/* Inline Script / Research / QA Document Reader */}
+                  {isExpanded && art.previewContent && (
+                    <div
+                      data-testid={`artifact-reader-${art.id}`}
+                      className="border-t border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      {art.previewChapterTitle && (
+                        <div className="mb-2 flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5 dark:border-slate-800">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100">
+                            {art.previewChapterTitle}
+                          </span>
+                          <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-950/60 dark:text-amber-300">
+                            Bản xem trước trực tiếp tại Bàn Chủ Studio
+                          </span>
+                        </div>
+                      )}
+                      <pre className="max-h-48 overflow-y-auto font-sans text-xs leading-relaxed whitespace-pre-wrap text-slate-700 dark:text-slate-300">
+                        {art.previewContent}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
 
-        {/* Dòng đề xuất bàn giao (cho phép chủ sửa ghế & overrideBrief) */}
+        {/* Điều phối chuyển tiếp: Agent A làm xong -> Giao cho Agent B tiếp quản */}
         <div className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <label
               htmlFor={`target-role-${approval.id}`}
               className="text-xs font-semibold text-slate-700 dark:text-slate-300"
             >
-              Đề xuất chuyển ghế thi công kế tiếp:
+              Chuyển giao cho Agent kế tiếp tiếp quản (Agent A → Agent B):
             </label>
             <select
               id={`target-role-${approval.id}`}
               value={targetRoleKey}
-              onChange={(e) => setTargetRoleKey(e.target.value as RoleKey)}
+              onChange={(e) =>
+                handleSelectRelayTarget(e.target.value as RoleKey)
+              }
               className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-[#1E3A5F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             >
               {SEATS.map((seat) => (
@@ -308,12 +443,48 @@ function ApprovalCard({
             </select>
           </div>
 
+          {/* 1-Tap Quick Relay Presets */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Chọn nhanh luồng tiếp quản:
+            </span>
+            {(
+              [
+                {
+                  role: 'san-xuat' as RoleKey,
+                  label: '→ Sản xuất Anda (Thu giọng + Dựng video)',
+                },
+                {
+                  role: 'kiem-chung' as RoleKey,
+                  label: '→ Kiểm chứng Muse QA (Nghiệm thu 4 luật)',
+                },
+                {
+                  role: 'bien-kich' as RoleKey,
+                  label: '→ Biên kịch Sol (Viết/chỉnh kịch bản)',
+                },
+              ] as const
+            ).map((preset) => (
+              <button
+                key={preset.role}
+                type="button"
+                onClick={() => handleSelectRelayTarget(preset.role)}
+                className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                  targetRoleKey === preset.role
+                    ? 'border-[#1E3A5F] bg-[#1E3A5F] text-white dark:border-sky-500 dark:bg-sky-600'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
           <div>
             <label
               htmlFor={`override-brief-${approval.id}`}
               className="block text-xs font-medium text-slate-600 dark:text-slate-400"
             >
-              Nội dung brief bàn giao (chủ studio có thể sửa trước khi duyệt —{' '}
+              Nội dung brief bàn giao cho Agent tiếp quản (chủ studio có thể sửa trước khi duyệt —{' '}
               <code className="font-mono">overrideBrief</code>):
             </label>
             <textarea
@@ -349,15 +520,39 @@ function ApprovalCard({
           </p>
         )}
 
-        {/* Ô nhập phản hồi khi bấm Yêu cầu sửa */}
+        {/* Ô nhập phản hồi + Gợi ý góp ý nhanh khi bấm Yêu cầu sửa */}
         {showRevisionBox && (
-          <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50/70 p-3 dark:border-amber-700 dark:bg-amber-950/40">
-            <label
-              htmlFor={`revision-input-${approval.id}`}
-              className="block text-xs font-semibold text-amber-950 dark:text-amber-200"
-            >
-              Nội dung yêu cầu chỉnh sửa (gửi về ghế {approval.fromRoleKey}):
-            </label>
+          <div className="space-y-2.5 rounded-lg border border-amber-300 bg-amber-50/70 p-3 dark:border-amber-700 dark:bg-amber-950/40">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <label
+                htmlFor={`revision-input-${approval.id}`}
+                className="block text-xs font-semibold text-amber-950 dark:text-amber-200"
+              >
+                Góp ý &amp; yêu cầu chỉnh sửa (trả về ghế {fromSeat?.name ?? approval.fromRoleKey}):
+              </label>
+              <span className="text-[11px] text-amber-800 dark:text-amber-300">
+                Bấm mẫu gợi ý dưới đây hoặc gõ trực tiếp
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {revisionPresets.map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() =>
+                    setRevisionFeedback((prev) =>
+                      prev.trim() ? `${prev.trim()}; ${chip}` : chip
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2 py-1 text-left text-[11px] font-medium text-amber-950 transition-colors hover:bg-amber-100/70 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200"
+                >
+                  <Sparkles className="h-3 w-3 shrink-0 text-amber-600" aria-hidden="true" />
+                  <span>+ {chip}</span>
+                </button>
+              ))}
+            </div>
+
             <textarea
               id={`revision-input-${approval.id}`}
               rows={2}
@@ -555,8 +750,9 @@ export function BossDesk({
 }: BossDeskProps) {
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
   const openQuestions = questions.filter((q) => q.status === 'open');
+  const resolvedApprovals = approvals.filter((a) => a.status !== 'pending');
   const resolvedCount =
-    approvals.filter((a) => a.status !== 'pending').length +
+    resolvedApprovals.length +
     questions.filter((q) => q.status === 'answered').length;
 
   return (
@@ -575,7 +771,7 @@ export function BossDesk({
             id="heading-khu-f"
             className="text-sm font-bold tracking-tight text-slate-900 sm:text-base dark:text-slate-50"
           >
-            Bàn Chủ Studio — Duyệt bàn giao 1 chạm &amp; Câu hỏi nóng
+            Bàn Chủ Studio — Xem &amp; Nghe thử · Duyệt bàn giao 1 chạm &amp; Câu hỏi nóng
           </h2>
         </div>
 
@@ -596,14 +792,15 @@ export function BossDesk({
 
       {/* Cards Grid */}
       {pendingApprovals.length === 0 && openQuestions.length === 0 ? (
-        <div className="flex items-center justify-between gap-3 px-5 py-6 text-xs text-slate-600 sm:text-sm dark:text-slate-300">
+        <div className="flex flex-col gap-3 px-5 py-6 text-xs text-slate-600 sm:flex-row sm:items-center sm:justify-between sm:text-sm dark:text-slate-300">
           <div className="flex items-center gap-2.5">
             <CheckCircle2
-              className="h-5 w-5 text-emerald-600 dark:text-emerald-400"
+              className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400"
               aria-hidden="true"
             />
             <span>
-              Bàn Chủ Studio đã thông thoáng — toàn bộ thẻ chờ duyệt và câu hỏi nóng đã được quyết định.
+              Bàn Chủ Studio đã thông thoáng — toàn bộ thẻ chờ duyệt và câu hỏi nóng đã được quyết định. Bạn có thể bấm{' '}
+              <strong>“Trình duyệt &amp; Chuyển ghế”</strong> trên bất kỳ việc nào ở Khu C để đẩy kết quả lên bàn chủ duyệt.
             </span>
           </div>
         </div>

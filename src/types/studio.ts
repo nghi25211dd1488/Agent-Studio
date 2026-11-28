@@ -26,6 +26,12 @@ export interface JobArtifact {
   url: string;
   version: number;
   createdAt: string;
+  /** Rich readable script/research/QA preview content for Boss Desk & Dispatch Board */
+  previewContent?: string;
+  previewChapterTitle?: string;
+  characterCount?: number;
+  previewDurationSec?: number;
+  voiceMeta?: string;
 }
 
 export type PolicyRuleCode =
@@ -60,6 +66,8 @@ export interface Job {
   episodeNumber?: number;
   language?: 'VI' | 'EN';
   parentJobId?: string | null;
+  /** Pre-configured next Agent B seat to hand off to when Agent A finishes */
+  nextRoleKey?: RoleKey | null;
   revisionCount: number;
   activeQuestionId?: string | null;
   artifacts: JobArtifact[];
@@ -70,6 +78,8 @@ export interface Dispatch {
   id: string;
   brief: string;
   roleKey: RoleKey;
+  /** Optional Agent B relay seat when Agent A finishes this brief */
+  nextRoleKey?: RoleKey | null;
   createdAt: string;
 }
 

@@ -137,11 +137,82 @@ export function slugifyVietnamese(input: string): string {
     .slice(0, 64);
 }
 
+export function getDefaultNextRoleKey(fromRoleKey: RoleKey): RoleKey {
+  switch (fromRoleKey) {
+    case 'nghien-cuu':
+      return 'bien-kich';
+    case 'bien-kich':
+      return 'san-xuat';
+    case 'san-xuat':
+      return 'kiem-chung';
+    case 'kiem-chung':
+      return 'san-xuat';
+    case 'neon':
+      return 'bien-kich';
+  }
+}
+
+export function buildRelayHandoffProposal(
+  job: Job,
+  overrideNextRoleKey?: RoleKey | null
+): {
+  suggestedNextRoleKey: RoleKey;
+  summary: string;
+  suggestedNextBrief: string;
+} {
+  const nextRoleKey =
+    overrideNextRoleKey ??
+    job.nextRoleKey ??
+    getDefaultNextRoleKey(job.roleKey);
+  const epNum = job.episodeNumber ?? 2;
+  const lang = job.language ?? 'VI';
+
+  if (job.roleKey === 'nghien-cuu') {
+    return {
+      suggestedNextRoleKey: nextRoleKey,
+      summary: `Nghiên cứu — Hydro đã hoàn tất hồ sơ sử liệu & bối cảnh cho "${job.title}". Sẵn sàng bàn giao sang ghế kế tiếp để triển khai kịch bản chi tiết.`,
+      suggestedNextBrief:
+        nextRoleKey === 'san-xuat'
+          ? `Tập ${epNum} ${lang} — Tiếp quản từ Nghiên cứu (${job.title}): đọc giọng Dũng Anda (eleven_v4) + nhạc nền ngay từ đầu + dựng video → Drive`
+          : `Tập ${epNum} ${lang} — Viết kịch bản chi tiết dựa trên hồ sơ nghiên cứu: "${job.title}"`,
+    };
+  }
+
+  if (job.roleKey === 'bien-kich') {
+    return {
+      suggestedNextRoleKey: nextRoleKey,
+      summary: `Biên kịch — Sol đã hoàn thiện bản thảo kịch bản "${job.title}", đã kiểm tra nhịp kể chuyện ru ngủ và sẵn sàng chuyển sang đội thu âm/sản xuất.`,
+      suggestedNextBrief: `Tập ${epNum} ${lang} — Tiếp quản kịch bản "${job.title}": đọc giọng Dũng Anda (eleven_v4) + nhạc nền ngay từ đầu + dựng video → Drive`,
+    };
+  }
+
+  if (job.roleKey === 'san-xuat') {
+    return {
+      suggestedNextRoleKey: nextRoleKey,
+      summary: `Sản xuất — Anda đã hoàn tất bản thu giọng Dũng Anda (eleven_v4), trộn nhạc nền ambient và xuất bản dựng cho "${job.title}". Đề xuất chuyển sang cổng nghiệm thu.`,
+      suggestedNextBrief:
+        nextRoleKey === 'san-xuat'
+          ? `Tập ${epNum} ${lang} — Xuất bản Master cuối cùng (giọng Dũng Anda, eleven_v4, nhạc nền đầy đủ) → Drive`
+          : `Nghiệm thu chất lượng cuối cùng (4 luật cứng QA & đồng bộ Drive) cho "${job.title}"`,
+    };
+  }
+
+  return {
+    suggestedNextRoleKey: nextRoleKey,
+    summary: `Trạm ${job.roleKey} đã hoàn thành "${job.title}" và trình Chủ Studio phê duyệt chuyển tiếp sang ghế ${nextRoleKey}.`,
+    suggestedNextBrief:
+      nextRoleKey === 'san-xuat'
+        ? `Tập ${epNum} ${lang} — Tiếp quản từ ${job.roleKey} ("${job.title}"): đọc giọng Dũng Anda (eleven_v4) + nhạc nền ngay từ đầu + dựng video → Drive`
+        : `Tiếp quản và triển khai bước kế tiếp cho "${job.title}" tại ghế ${nextRoleKey}`,
+  };
+}
+
 export function createDispatchRecord(
   brief: string,
   roleKey: RoleKey,
   nowIso: string,
-  id?: string
+  id?: string,
+  nextRoleKey?: RoleKey | null
 ): Dispatch {
   const trimmed = brief.trim();
   if (!trimmed) {
@@ -152,6 +223,7 @@ export function createDispatchRecord(
     id: id ?? `dispatch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     brief: trimmed,
     roleKey,
+    nextRoleKey: nextRoleKey ?? getDefaultNextRoleKey(roleKey),
     createdAt: nowIso,
   };
 }
@@ -164,7 +236,8 @@ export function removeDispatchById(
 }
 
 /**
- * In Backend V2 (Section 5), promoting a brief from Khu D places the new Job into `queued` status.
+ * In Backend V2 (Section 5), promoting a brief from Khu D places the new Job into `queued` status
+ * and preserves the configured `nextRoleKey` (Agent A -> Agent B relay chain) plus a rich starter preview artifact.
  */
 export function promoteDispatchRecord(
   dispatches: readonly Dispatch[],
@@ -182,20 +255,39 @@ export function promoteDispatchRecord(
     };
   }
 
+  const jobId =
+    newJobId ?? `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const nextSeat = target.nextRoleKey ?? getDefaultNextRoleKey(target.roleKey);
+
   const promotedJob: Job = {
-    id: newJobId ?? `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    id: jobId,
     slug: slugifyVietnamese(target.brief) || 'viec-moi',
     title: target.brief,
-    detail: 'Nâng từ quầy tiếp nhận brief vào hàng đợi điều phối (queued).',
+    detail: `Nâng từ quầy tiếp nhận brief vào hàng đợi điều phối (queued). Chuỗi bàn giao tự động: ${target.roleKey} → ${nextSeat}.`,
     roleKey: target.roleKey,
+    nextRoleKey: nextSeat,
     status: 'queued',
     progressDone: 0,
     progressTotal: 4,
     progressLabel: 'bước',
     updatedAt: nowIso,
+    episodeNumber: 2,
+    language: 'VI',
     revisionCount: 0,
     activeQuestionId: null,
-    artifacts: [],
+    artifacts: [
+      {
+        id: `art-draft-${jobId}`,
+        type: 'script',
+        label: `Bản thảo / Hồ sơ trạm ${target.roleKey}: ${target.brief.slice(0, 42)}`,
+        url: 'https://drive.google.com/drive/folders/agent-studio-drafts',
+        version: 1,
+        createdAt: nowIso,
+        previewChapterTitle: `Bản xem trước trạm ${target.roleKey} (Chuẩn bị bàn giao sang ${nextSeat})`,
+        characterCount: 14200,
+        previewContent: `[BẢN XEM TRƯỚC TRẠM ${target.roleKey.toUpperCase()}]\nBrief gốc: ${target.brief}\nChuỗi phối hợp: Sau khi ${target.roleKey} hoàn tất sẽ trình Chủ Studio xem & nghe thử trước khi bàn giao sang ${nextSeat}.\n\nNội dung trích đoạn mẫu:\nKhông gian kể chuyện chậm rãi, tập trung vào chi tiết đời sống lịch sử chân thực, giữ nhịp thở êm dịu và tuân thủ nghiêm ngặt 4 luật cứng của Agent Studio.`,
+      },
+    ],
     qaReport: {
       passed: true,
       checkedBy: 'kiem-chung',
@@ -379,12 +471,16 @@ export function applyApproveAndHandoff(params: {
     throw new Error(`POLICY_VIOLATION: Chặn bàn giao do vi phạm (${codes}).`);
   }
 
+  const handoffJobId = `job-handoff-${Date.now()}`;
+  const defaultNextSeat = getDefaultNextRoleKey(params.targetRoleKey);
+
   const newJob: Job = {
-    id: `job-handoff-${Date.now()}`,
+    id: handoffJobId,
     slug: slugifyVietnamese(finalBrief) || 'viec-ban-giao',
     title: finalBrief,
-    detail: `Bàn giao 1 chạm từ ghế ${approval.fromRoleKey} sau khi chủ studio nghiệm thu "${approval.title}".`,
+    detail: `Bàn giao 1 chạm từ ghế ${approval.fromRoleKey} sau khi chủ studio nghiệm thu "${approval.title}". Chuỗi tiếp quản kế tiếp: ${params.targetRoleKey} → ${defaultNextSeat}.`,
     roleKey: params.targetRoleKey,
+    nextRoleKey: defaultNextSeat,
     status: params.autoStart ? 'running' : 'queued',
     progressDone: 0,
     progressTotal: 5,
@@ -395,7 +491,22 @@ export function applyApproveAndHandoff(params: {
     parentJobId: sourceJob?.id ?? null,
     revisionCount: 0,
     activeQuestionId: null,
-    artifacts: [],
+    artifacts: [
+      {
+        id: `art-handoff-${handoffJobId}`,
+        type: 'script',
+        label: `Hồ sơ tiếp quản tại ghế ${params.targetRoleKey} (Từ ${approval.fromRoleKey})`,
+        url: 'https://drive.google.com/drive/folders/agent-studio-handoff',
+        version: 1,
+        createdAt: params.nowIso,
+        previewChapterTitle: `Bản chỉ đạo bàn giao: ${approval.fromRoleKey} → ${params.targetRoleKey}`,
+        characterCount: 16800,
+        previewContent: `[BIÊN BẢN BÀN GIAO GIỮA CÁC AGENT]\n• Agent hoàn tất (A): ${approval.fromRoleKey}\n• Agent tiếp quản (B): ${params.targetRoleKey}\n• Brief thực thi: ${finalBrief}\n• Cổng kiểm chứng Muse QA: Đạt 4/4 luật cứng.\n\n[NỘI DUNG KẾ THỪA]\n${
+          sourceJob?.artifacts?.[0]?.previewContent ??
+          'Toàn bộ kịch bản và hồ sơ từ trạm trước đã được đồng bộ sang bàn làm việc của Agent tiếp quản.'
+        }`,
+      },
+    ],
     qaReport: {
       passed: true,
       checkedBy: 'kiem-chung',

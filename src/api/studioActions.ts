@@ -10,6 +10,7 @@ import type {
   JobStatus,
   PolicyViolation,
   RoleKey,
+  StudioActionName,
   StudioData,
 } from '../types/studio';
 import {
@@ -48,11 +49,15 @@ function createSeedState(): StudioData {
       quickOptions: [...q.quickOptions],
     })),
     presences: INITIAL_PRESENCES.map((p) => ({ ...p })),
-    resources: INITIAL_RESOURCES.map((r) => ({ ...r })),
+    resources: INITIAL_RESOURCES.map((r) => {
+      const copy = { ...r };
+      delete copy.vaultSecretRef;
+      return copy;
+    }),
   };
 }
 
-function readStore(): StudioData {
+function readLocalCache(): StudioData {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -69,12 +74,9 @@ function readStore(): StudioData {
           return parsed;
         }
       }
-      const seeded = createSeedState();
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
-      return seeded;
     }
   } catch {
-    // Fallback to in-memory store
+    // Fallback to memory store
   }
 
   if (!memoryStore) {
@@ -83,7 +85,7 @@ function readStore(): StudioData {
   return memoryStore;
 }
 
-function writeStore(next: StudioData): StudioData {
+function writeLocalCache(next: StudioData): StudioData {
   memoryStore = next;
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -95,11 +97,56 @@ function writeStore(next: StudioData): StudioData {
   return next;
 }
 
+interface BackendApiEnvelope {
+  ok: boolean;
+  action?: string;
+  data?: StudioData;
+  code?: string;
+  error?: string;
+}
+
+async function callBackendEndpoint<TParams extends Record<string, unknown>>(
+  endpoint: StudioActionName | 'setJobPolicyViolationsForPreview',
+  params?: TParams
+): Promise<StudioData | null> {
+  if (typeof window === 'undefined' || typeof window.fetch !== 'function') {
+    return null;
+  }
+
+  const response = await window.fetch(`/api/studio/${endpoint}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(params ?? {}),
+  });
+
+  const payload = (await response.json()) as BackendApiEnvelope;
+
+  if (!response.ok || !payload.ok) {
+    throw new Error(
+      payload.error ?? `Lỗi từ Backend V2 (${response.status}): ${endpoint}`
+    );
+  }
+
+  if (payload.data) {
+    return writeLocalCache(payload.data);
+  }
+  return null;
+}
+
 /**
  * Action 1/12: getStudio
  */
 export async function getStudio(): Promise<StudioData> {
-  return readStore();
+  try {
+    const remote = await callBackendEndpoint('getStudio');
+    if (remote) return remote;
+  } catch {
+    // Fallback to local cache only if network unreachable
+  }
+  return readLocalCache();
 }
 
 /**
@@ -108,14 +155,20 @@ export async function getStudio(): Promise<StudioData> {
 export async function addDispatch(params: {
   brief: string;
   roleKey: RoleKey;
+  nextRoleKey?: RoleKey;
 }): Promise<StudioData> {
-  const current = readStore();
+  const remote = await callBackendEndpoint('addDispatch', params);
+  if (remote) return remote;
+
+  const current = readLocalCache();
   const nextDispatch = createDispatchRecord(
     params.brief,
     params.roleKey,
-    new Date().toISOString()
+    new Date().toISOString(),
+    undefined,
+    params.nextRoleKey
   );
-  return writeStore({
+  return writeLocalCache({
     ...current,
     dispatches: [nextDispatch, ...current.dispatches],
   });
@@ -127,8 +180,11 @@ export async function addDispatch(params: {
 export async function deleteDispatch(params: {
   id: string;
 }): Promise<StudioData> {
-  const current = readStore();
-  return writeStore({
+  const remote = await callBackendEndpoint('deleteDispatch', params);
+  if (remote) return remote;
+
+  const current = readLocalCache();
+  return writeLocalCache({
     ...current,
     dispatches: removeDispatchById(current.dispatches, params.id),
   });
@@ -140,14 +196,17 @@ export async function deleteDispatch(params: {
 export async function promoteDispatch(params: {
   id: string;
 }): Promise<StudioData> {
-  const current = readStore();
+  const remote = await callBackendEndpoint('promoteDispatch', params);
+  if (remote) return remote;
+
+  const current = readLocalCache();
   const { dispatches, jobs } = promoteDispatchRecord(
     current.dispatches,
     current.jobs,
     params.id,
     new Date().toISOString()
   );
-  return writeStore({
+  return writeLocalCache({
     ...current,
     jobs,
     dispatches,
@@ -161,8 +220,11 @@ export async function updateJobStatus(params: {
   id: string;
   status: JobStatus;
 }): Promise<StudioData> {
-  const current = readStore();
-  return writeStore({
+  const remote = await callBackendEndpoint('updateJobStatus', params);
+  if (remote) return remote;
+
+  const current = readLocalCache();
+  return writeLocalCache({
     ...current,
     jobs: applyJobStatusUpdate(
       current.jobs,
@@ -179,8 +241,11 @@ export async function updateJobStatus(params: {
 export async function bumpJobProgress(params: {
   id: string;
 }): Promise<StudioData> {
-  const current = readStore();
-  return writeStore({
+  const remote = await callBackendEndpoint('bumpJobProgress', params);
+  if (remote) return remote;
+
+  const current = readLocalCache();
+  return writeLocalCache({
     ...current,
     jobs: applyJobProgressBump(
       current.jobs,
@@ -191,7 +256,7 @@ export async function bumpJobProgress(params: {
 }
 
 /**
- * Action 7/12: submitForApproval (Worker/Muse action — exposed for contract completeness)
+ * Action 7/12: submitForApproval (Worker/Muse action)
  */
 export async function submitForApproval(params: {
   jobId: string;
@@ -201,7 +266,10 @@ export async function submitForApproval(params: {
   suggestedNextBrief: string;
   artifactIds: string[];
 }): Promise<StudioData> {
-  const current = readStore();
+  const remote = await callBackendEndpoint('submitForApproval', params);
+  if (remote) return remote;
+
+  const current = readLocalCache();
   const nowIso = new Date().toISOString();
   const sourceJob = current.jobs.find((j) => j.id === params.jobId);
   const nextApproval: ApprovalRequest = {
@@ -217,7 +285,7 @@ export async function submitForApproval(params: {
     createdAt: nowIso,
     needsPush: true,
   };
-  return writeStore({
+  return writeLocalCache({
     ...current,
     approvals: [nextApproval, ...current.approvals],
   });
@@ -232,7 +300,10 @@ export async function approveAndHandoff(params: {
   overrideBrief?: string;
   autoStart: boolean;
 }): Promise<StudioData> {
-  const current = readStore();
+  const remote = await callBackendEndpoint('approveAndHandoff', params);
+  if (remote) return remote;
+
+  const current = readLocalCache();
   const { jobs, approvals, presences } = applyApproveAndHandoff({
     jobs: current.jobs,
     approvals: current.approvals,
@@ -243,7 +314,7 @@ export async function approveAndHandoff(params: {
     autoStart: params.autoStart,
     nowIso: new Date().toISOString(),
   });
-  return writeStore({
+  return writeLocalCache({
     ...current,
     jobs,
     approvals,
@@ -258,7 +329,10 @@ export async function requestRevision(params: {
   approvalId: string;
   feedback: string;
 }): Promise<StudioData> {
-  const current = readStore();
+  const remote = await callBackendEndpoint('requestRevision', params);
+  if (remote) return remote;
+
+  const current = readLocalCache();
   const { jobs, approvals, presences } = applyRequestRevision({
     jobs: current.jobs,
     approvals: current.approvals,
@@ -267,7 +341,7 @@ export async function requestRevision(params: {
     feedback: params.feedback,
     nowIso: new Date().toISOString(),
   });
-  return writeStore({
+  return writeLocalCache({
     ...current,
     jobs,
     approvals,
@@ -276,7 +350,7 @@ export async function requestRevision(params: {
 }
 
 /**
- * Action 10/12: raiseQuestion (Worker action — exposed for contract completeness)
+ * Action 10/12: raiseQuestion (Worker action)
  */
 export async function raiseQuestion(params: {
   jobId: string;
@@ -285,10 +359,13 @@ export async function raiseQuestion(params: {
   quickOptions: string[];
   checkpointId?: string;
 }): Promise<StudioData> {
-  const current = readStore();
+  const remote = await callBackendEndpoint('raiseQuestion', params);
+  if (remote) return remote;
+
+  const current = readLocalCache();
   const nowIso = new Date().toISOString();
   const qId = `q-${Date.now()}`;
-  return writeStore({
+  return writeLocalCache({
     ...current,
     questions: [
       {
@@ -324,7 +401,10 @@ export async function answerQuestion(params: {
   questionId: string;
   reply: string;
 }): Promise<StudioData> {
-  const current = readStore();
+  const remote = await callBackendEndpoint('answerQuestion', params);
+  if (remote) return remote;
+
+  const current = readLocalCache();
   const { jobs, questions, presences } = applyAnswerQuestion({
     jobs: current.jobs,
     questions: current.questions,
@@ -333,7 +413,7 @@ export async function answerQuestion(params: {
     reply: params.reply,
     nowIso: new Date().toISOString(),
   });
-  return writeStore({
+  return writeLocalCache({
     ...current,
     jobs,
     questions,
@@ -347,13 +427,16 @@ export async function answerQuestion(params: {
 export async function checkResourceHealth(params: {
   providerIds: string[];
 }): Promise<StudioData> {
-  const current = readStore();
+  const remote = await callBackendEndpoint('checkResourceHealth', params);
+  if (remote) return remote;
+
+  const current = readLocalCache();
   const nextResources = applyCheckResourceHealth(
     current.resources,
     params.providerIds,
     new Date().toISOString()
   );
-  return writeStore({
+  return writeLocalCache({
     ...current,
     resources: nextResources,
   });
@@ -361,15 +444,21 @@ export async function checkResourceHealth(params: {
 
 /**
  * Helper for UI QA Gate demonstration: toggles a policy violation on a source job
- * so the owner can inspect the locked button & red POLICY_VIOLATION banner state.
+ * on the backend server so the owner can inspect the locked button & red POLICY_VIOLATION banner state.
  */
 export async function setJobPolicyViolationsForPreview(params: {
   jobId: string;
   violations: PolicyViolation[];
 }): Promise<StudioData> {
-  const current = readStore();
+  const remote = await callBackendEndpoint(
+    'setJobPolicyViolationsForPreview',
+    params
+  );
+  if (remote) return remote;
+
+  const current = readLocalCache();
   const hasViolations = params.violations.length > 0;
-  return writeStore({
+  return writeLocalCache({
     ...current,
     jobs: current.jobs.map((job) =>
       job.id === params.jobId

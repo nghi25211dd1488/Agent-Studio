@@ -49,6 +49,8 @@ export interface QAReport {
   passed: boolean;
   checkedBy: RoleKey;
   violations: PolicyViolation[];
+  /** Interactive worker self-verification checklist map for the 4 studio policy rules */
+  selfChecks?: Record<PolicyRuleCode, boolean>;
 }
 
 export interface Job {

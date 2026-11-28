@@ -5,6 +5,7 @@ import type {
   Dispatch,
   Job,
   JobStatus,
+  PolicyRuleCode,
   PolicyViolation,
   ResourceProvider,
   RoleKey,
@@ -428,6 +429,75 @@ export function validateStudioPolicy(params: {
     }
   }
 
+  return violations;
+}
+
+export const ALL_POLICY_RULE_CODES: readonly PolicyRuleCode[] = [
+  'RULE_VI_TTS_MODEL',
+  'RULE_VOICE_FIXED',
+  'RULE_EP2_BGM',
+  'RULE_NO_HYDROGEN_FINAL',
+];
+
+const POLICY_VIOLATION_MESSAGES: Record<PolicyRuleCode, string> = {
+  RULE_VI_TTS_MODEL:
+    'Vi phạm RULE_VI_TTS_MODEL: Chưa xác nhận model TTS tiếng Việt là ElevenLabs eleven_v4.',
+  RULE_VOICE_FIXED:
+    'Vi phạm RULE_VOICE_FIXED: Chưa xác nhận khóa giọng đọc cố định Dũng Anda.',
+  RULE_EP2_BGM:
+    'Vi phạm RULE_EP2_BGM: Chưa xác nhận đính kèm nhạc nền ambient ngay từ đầu (Tập 2+).',
+  RULE_NO_HYDROGEN_FINAL:
+    'Vi phạm RULE_NO_HYDROGEN_FINAL: Chưa xác nhận tách biệt model Hydrogen khỏi sản phẩm cuối.',
+};
+
+/**
+ * Derives the 4-rule boolean self-check map for a job from `job.qaReport.selfChecks`
+ * and `job.qaReport.violations`.
+ */
+export function getJobSelfChecks(
+  job: Pick<Job, 'qaReport'>
+): Record<PolicyRuleCode, boolean> {
+  const violatedCodes = new Set(
+    (job.qaReport?.violations ?? []).map((v) => v.code)
+  );
+  const existing = job.qaReport?.selfChecks;
+
+  return {
+    RULE_VI_TTS_MODEL:
+      existing?.RULE_VI_TTS_MODEL !== undefined
+        ? existing.RULE_VI_TTS_MODEL && !violatedCodes.has('RULE_VI_TTS_MODEL')
+        : !violatedCodes.has('RULE_VI_TTS_MODEL'),
+    RULE_VOICE_FIXED:
+      existing?.RULE_VOICE_FIXED !== undefined
+        ? existing.RULE_VOICE_FIXED && !violatedCodes.has('RULE_VOICE_FIXED')
+        : !violatedCodes.has('RULE_VOICE_FIXED'),
+    RULE_EP2_BGM:
+      existing?.RULE_EP2_BGM !== undefined
+        ? existing.RULE_EP2_BGM && !violatedCodes.has('RULE_EP2_BGM')
+        : !violatedCodes.has('RULE_EP2_BGM'),
+    RULE_NO_HYDROGEN_FINAL:
+      existing?.RULE_NO_HYDROGEN_FINAL !== undefined
+        ? existing.RULE_NO_HYDROGEN_FINAL &&
+          !violatedCodes.has('RULE_NO_HYDROGEN_FINAL')
+        : !violatedCodes.has('RULE_NO_HYDROGEN_FINAL'),
+  };
+}
+
+/**
+ * Converts a 4-rule boolean self-check map into PolicyViolation[] for any unchecked rules.
+ */
+export function buildViolationsFromSelfChecks(
+  checks: Record<PolicyRuleCode, boolean>
+): PolicyViolation[] {
+  const violations: PolicyViolation[] = [];
+  for (const code of ALL_POLICY_RULE_CODES) {
+    if (!checks[code]) {
+      violations.push({
+        code,
+        message: POLICY_VIOLATION_MESSAGES[code],
+      });
+    }
+  }
   return violations;
 }
 

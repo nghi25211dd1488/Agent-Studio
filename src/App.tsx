@@ -374,6 +374,7 @@ export default function App() {
                 onBumpJobProgress={(id) => void handleBumpJobProgress(id)}
                 onSubmitForApproval={handleSubmitForApproval}
                 onRaiseQuestion={handleRaiseQuestion}
+                onUpdateJobQaViolations={handleTogglePolicyViolationPreview}
               />
             )}
 

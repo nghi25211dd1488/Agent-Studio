@@ -729,7 +729,7 @@ export class StudioBackendEngine {
   }
 
   /**
-   * Preview helper for QA Gate simulation in Khu F
+   * Preview & Worker QA Self-Verification Checklist updater for Khu C & Khu F
    */
   public setJobPolicyViolationsForPreview(params: {
     jobId: unknown;
@@ -742,21 +742,38 @@ export class StudioBackendEngine {
       : [];
     const nowIso = params.nowIso ?? new Date().toISOString();
     const hasViolations = violations.length > 0;
+    const violatedSet = new Set(violations.map((v) => v.code));
 
-    const nextJobs: Job[] = this.state.jobs.map((job) =>
-      job.id === jobId
-        ? {
-            ...job,
-            status: hasViolations ? 'waiting_qa' : 'done',
-            updatedAt: nowIso,
-            qaReport: {
-              passed: !hasViolations,
-              checkedBy: 'kiem-chung',
-              violations,
-            },
-          }
-        : job
-    );
+    const selfChecks = {
+      RULE_VI_TTS_MODEL: !violatedSet.has('RULE_VI_TTS_MODEL'),
+      RULE_VOICE_FIXED: !violatedSet.has('RULE_VOICE_FIXED'),
+      RULE_EP2_BGM: !violatedSet.has('RULE_EP2_BGM'),
+      RULE_NO_HYDROGEN_FINAL: !violatedSet.has('RULE_NO_HYDROGEN_FINAL'),
+    };
+
+    const nextJobs: Job[] = this.state.jobs.map((job) => {
+      if (job.id !== jobId) return job;
+
+      const nextStatus: JobStatus = hasViolations
+        ? 'waiting_qa'
+        : job.status === 'waiting_qa'
+          ? job.id === 'job-1'
+            ? 'done'
+            : 'running'
+          : job.status;
+
+      return {
+        ...job,
+        status: nextStatus,
+        updatedAt: nowIso,
+        qaReport: {
+          passed: !hasViolations,
+          checkedBy: 'kiem-chung',
+          violations,
+          selfChecks,
+        },
+      };
+    });
 
     return this.commit({
       ...this.state,

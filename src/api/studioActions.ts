@@ -458,20 +458,35 @@ export async function setJobPolicyViolationsForPreview(params: {
 
   const current = readLocalCache();
   const hasViolations = params.violations.length > 0;
+  const violatedSet = new Set(params.violations.map((v) => v.code));
+  const selfChecks = {
+    RULE_VI_TTS_MODEL: !violatedSet.has('RULE_VI_TTS_MODEL'),
+    RULE_VOICE_FIXED: !violatedSet.has('RULE_VOICE_FIXED'),
+    RULE_EP2_BGM: !violatedSet.has('RULE_EP2_BGM'),
+    RULE_NO_HYDROGEN_FINAL: !violatedSet.has('RULE_NO_HYDROGEN_FINAL'),
+  };
+
   return writeLocalCache({
     ...current,
-    jobs: current.jobs.map((job) =>
-      job.id === params.jobId
-        ? {
-            ...job,
-            status: hasViolations ? 'waiting_qa' : 'done',
-            qaReport: {
-              passed: !hasViolations,
-              checkedBy: 'kiem-chung',
-              violations: params.violations,
-            },
-          }
-        : job
-    ),
+    jobs: current.jobs.map((job) => {
+      if (job.id !== params.jobId) return job;
+      const nextStatus: JobStatus = hasViolations
+        ? 'waiting_qa'
+        : job.status === 'waiting_qa'
+          ? job.id === 'job-1'
+            ? 'done'
+            : 'running'
+          : job.status;
+      return {
+        ...job,
+        status: nextStatus,
+        qaReport: {
+          passed: !hasViolations,
+          checkedBy: 'kiem-chung',
+          violations: params.violations,
+          selfChecks,
+        },
+      };
+    }),
   });
 }

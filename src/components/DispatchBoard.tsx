@@ -2,6 +2,8 @@ import { useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  CheckSquare,
+  ClipboardCheck,
   ExternalLink,
   FileCheck2,
   FileText,
@@ -13,15 +15,28 @@ import {
   ShieldCheck,
   Volume2,
 } from 'lucide-react';
-import { SEAT_BY_KEY, SEATS } from '../data/studioData';
-import type { Job, JobStatus, RoleKey } from '../types/studio';
+import {
+  POLICY_RULE_DEFINITIONS,
+  SEAT_BY_KEY,
+  SEATS,
+} from '../data/studioData';
+import type {
+  Job,
+  JobStatus,
+  PolicyRuleCode,
+  PolicyViolation,
+  RoleKey,
+} from '../types/studio';
 import {
   ALL_JOB_STATUSES,
+  ALL_POLICY_RULE_CODES,
   buildRelayHandoffProposal,
+  buildViolationsFromSelfChecks,
   calculateProgressPercent,
   canBumpJobProgress,
   formatShortDateVi,
   getDefaultNextRoleKey,
+  getJobSelfChecks,
   groupJobsByStatus,
 } from '../utils/studioLogic';
 import { JOB_STATUS_META, StatusBadge } from './StatusBadge';
@@ -48,6 +63,10 @@ interface DispatchBoardProps {
     question: string;
     quickOptions: string[];
   }) => Promise<void>;
+  onUpdateJobQaViolations: (
+    jobId: string,
+    violations: PolicyViolation[]
+  ) => Promise<void>;
 }
 
 const GROUP_ORDER: {
@@ -101,10 +120,14 @@ export function DispatchBoard({
   onBumpJobProgress,
   onSubmitForApproval,
   onRaiseQuestion,
+  onUpdateJobQaViolations,
 }: DispatchBoardProps) {
   const [expandedPreviewJobId, setExpandedPreviewJobId] = useState<
     string | null
   >(null);
+  const [expandedQaChecklistJobId, setExpandedQaChecklistJobId] = useState<
+    string | null
+  >('job-2');
   const [relayOverrides, setRelayOverrides] = useState<
     Record<string, RoleKey>
   >({});
@@ -144,6 +167,34 @@ export function DispatchBoard({
             g.status === 'done'
         )
       : GROUP_ORDER.filter((g) => g.status === activeFilter);
+
+  const handleToggleRuleCheck = async (
+    job: Job,
+    ruleCode: PolicyRuleCode,
+    checked: boolean
+  ) => {
+    const currentChecks = getJobSelfChecks(job);
+    const nextChecks: Record<PolicyRuleCode, boolean> = {
+      ...currentChecks,
+      [ruleCode]: checked,
+    };
+    const nextViolations = buildViolationsFromSelfChecks(nextChecks);
+    setBusyJobId(job.id);
+    try {
+      await onUpdateJobQaViolations(job.id, nextViolations);
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handleVerifyAllRules = async (job: Job) => {
+    setBusyJobId(job.id);
+    try {
+      await onUpdateJobQaViolations(job.id, []);
+    } finally {
+      setBusyJobId(null);
+    }
+  };
 
   const handleRelaySubmitForApproval = async (job: Job) => {
     const nextSeat =
@@ -201,7 +252,7 @@ export function DispatchBoard({
             id="heading-khu-c"
             className="text-sm font-bold tracking-tight text-slate-900 sm:text-base dark:text-slate-50"
           >
-            Phòng điều phối — Máy trạng thái 6 mức · Xem hiện vật &amp; Chuyển giao Agent A → B
+            Phòng điều phối — Máy trạng thái 6 mức · Checklist tự kiểm QA &amp; Chuyển giao Agent A → B
           </h2>
         </div>
 
@@ -280,8 +331,17 @@ export function DispatchBoard({
                       checkedBy: 'kiem-chung',
                       violations: [],
                     };
-                    const hasViolations = qaReport.violations.length > 0;
+                    const selfChecks = getJobSelfChecks(job);
+                    const passedRuleCount = ALL_POLICY_RULE_CODES.filter(
+                      (code) => selfChecks[code]
+                    ).length;
+                    const allRulesVerified =
+                      passedRuleCount === ALL_POLICY_RULE_CODES.length;
+                    const hasViolations =
+                      qaReport.violations.length > 0 || !allRulesVerified;
                     const isPreviewOpen = expandedPreviewJobId === job.id;
+                    const isQaChecklistOpen =
+                      expandedQaChecklistJobId === job.id;
                     const isBusy = busyJobId === job.id;
 
                     return (
@@ -323,7 +383,7 @@ export function DispatchBoard({
                               {job.detail}
                             </p>
 
-                            {/* V2 Metadata Strip: Revision Count + Artifacts + QA Report Badge */}
+                            {/* V2 Metadata Strip: Revision Count + Artifacts + Interactive QA Self-Check Toggle + QA Report Badge */}
                             <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
                               <span
                                 data-testid={`job-revision-${job.id}`}
@@ -374,6 +434,31 @@ export function DispatchBoard({
                                   </span>
                                 </button>
                               )}
+
+                              {/* Interactive QA Self-Verification Checklist Toggle Button */}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedQaChecklistJobId(
+                                    isQaChecklistOpen ? null : job.id
+                                  )
+                                }
+                                aria-expanded={isQaChecklistOpen}
+                                data-testid={`btn-qa-checklist-${job.id}`}
+                                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-semibold transition-colors ${
+                                  hasViolations
+                                    ? 'border-red-300 bg-red-50 text-red-800 hover:bg-red-100 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300'
+                                    : 'border-emerald-300 bg-emerald-50/80 text-emerald-800 hover:bg-emerald-100/80 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                }`}
+                              >
+                                <ClipboardCheck
+                                  className="h-3 w-3"
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  Checklist tự kiểm QA ({passedRuleCount}/4 luật)
+                                </span>
+                              </button>
 
                               {hasViolations ? (
                                 <span
@@ -495,7 +580,7 @@ export function DispatchBoard({
                               <span>+1 {job.progressLabel || 'tiến độ'}</span>
                             </button>
 
-                            {/* Select Target Agent B & Submit for Approval (submitForApproval) */}
+                            {/* Select Target Agent B & Submit for Approval (gated by QA Self-Verification Checklist) */}
                             <div className="flex items-center gap-1 rounded-lg border border-amber-300/80 bg-amber-50/60 p-0.5 dark:border-amber-700/60 dark:bg-amber-950/25">
                               <select
                                 aria-label={`Chọn Agent B tiếp quản sau khi ${job.title} hoàn thành`}
@@ -516,17 +601,25 @@ export function DispatchBoard({
                               </select>
                               <button
                                 type="button"
-                                disabled={isBusy}
+                                disabled={isBusy || !allRulesVerified}
                                 data-action="submitForApproval"
                                 data-testid={`btn-submit-approval-${job.id}`}
-                                title="Action: submitForApproval (Agent A xong trạm -> Trình Chủ Studio xem/nghe & bàn giao sang Agent B)"
+                                title={
+                                  allRulesVerified
+                                    ? 'Action: submitForApproval (Đã tự kiểm đủ 4/4 luật QA -> Trình Chủ Studio & bàn giao sang Agent B)'
+                                    : `Đã khóa trình duyệt: Cần xác nhận đủ 4/4 mục trong Checklist tự kiểm QA (hiện tại ${passedRuleCount}/4)`
+                                }
                                 onClick={() =>
                                   void handleRelaySubmitForApproval(job)
                                 }
-                                className="inline-flex min-h-[30px] items-center gap-1 rounded-md bg-[#1E3A5F] px-2.5 py-1 text-[11px] font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#162d4b] disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
+                                className="inline-flex min-h-[30px] items-center gap-1 rounded-md bg-[#1E3A5F] px-2.5 py-1 text-[11px] font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#162d4b] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 dark:bg-sky-600 dark:hover:bg-sky-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
                               >
                                 <Send className="h-3 w-3" aria-hidden="true" />
-                                <span>Trình duyệt &amp; Chuyển ghế</span>
+                                <span>
+                                  {allRulesVerified
+                                    ? 'Trình duyệt & Chuyển ghế'
+                                    : `Khóa trình duyệt (${passedRuleCount}/4 QA)`}
+                                </span>
                               </button>
                             </div>
 
@@ -549,6 +642,123 @@ export function DispatchBoard({
                             )}
                           </div>
                         </div>
+
+                        {/* Interactive Worker QA Self-Verification Checklist Widget */}
+                        {isQaChecklistOpen && (
+                          <div
+                            data-testid={`qa-checklist-widget-${job.id}`}
+                            className={`mt-1 rounded-xl border p-3.5 text-xs transition-colors ${
+                              allRulesVerified
+                                ? 'border-emerald-200 bg-emerald-50/35 dark:border-emerald-800/60 dark:bg-emerald-950/15'
+                                : 'border-red-300 bg-red-50/50 dark:border-red-800/70 dark:bg-red-950/20'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5 dark:border-slate-800">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="inline-flex items-center gap-1.5 font-bold text-slate-900 dark:text-slate-100">
+                                  <ClipboardCheck
+                                    className="h-4 w-4 text-[#1E3A5F] dark:text-sky-400"
+                                    aria-hidden="true"
+                                  />
+                                  <span>
+                                    Checklist tự kiểm chuẩn QA trước khi trình duyệt ({passedRuleCount}/4 đạt)
+                                  </span>
+                                </span>
+                                <span
+                                  className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                                    allRulesVerified
+                                      ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/60 dark:text-emerald-200'
+                                      : 'bg-red-100 text-red-900 dark:bg-red-900/60 dark:text-red-200'
+                                  }`}
+                                >
+                                  {allRulesVerified
+                                    ? 'Sẵn sàng trình duyệt'
+                                    : 'Chưa đủ điều kiện — Đã khóa nút Trình duyệt'}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                {!allRulesVerified && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    data-testid={`btn-verify-all-qa-${job.id}`}
+                                    onClick={() => void handleVerifyAllRules(job)}
+                                    className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-50"
+                                  >
+                                    <CheckSquare
+                                      className="h-3 w-3"
+                                      aria-hidden="true"
+                                    />
+                                    <span>Xác nhận đạt cả 4 luật</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedQaChecklistJobId(null)
+                                  }
+                                  className="text-xs font-medium text-slate-500 hover:underline dark:text-slate-400"
+                                >
+                                  Thu gọn
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              {ALL_POLICY_RULE_CODES.map((code) => {
+                                const ruleDef = POLICY_RULE_DEFINITIONS[code];
+                                const isChecked = selfChecks[code];
+                                return (
+                                  <label
+                                    key={code}
+                                    data-testid={`qa-check-row-${job.id}-${code}`}
+                                    className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 transition-colors ${
+                                      isChecked
+                                        ? 'border-slate-200 bg-white hover:border-emerald-300 dark:border-slate-800 dark:bg-slate-900'
+                                        : 'border-red-300 bg-white dark:border-red-800/80 dark:bg-slate-900'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={isChecked}
+                                      disabled={isBusy}
+                                      aria-label={`Tự kiểm ${ruleDef.code}: ${ruleDef.title}`}
+                                      data-testid={`qa-checkbox-${job.id}-${code}`}
+                                      onChange={(e) =>
+                                        void handleToggleRuleCheck(
+                                          job,
+                                          code,
+                                          e.target.checked
+                                        )
+                                      }
+                                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#1E3A5F] focus:ring-[#1E3A5F]"
+                                    />
+                                    <div className="min-w-0 flex-1 space-y-0.5">
+                                      <div className="flex flex-wrap items-center justify-between gap-1">
+                                        <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                          {ruleDef.title}
+                                        </span>
+                                        <code
+                                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                                            isChecked
+                                              ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                              : 'bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-300'
+                                          }`}
+                                        >
+                                          {ruleDef.code}
+                                        </code>
+                                      </div>
+                                      <p className="text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                                        {ruleDef.description}
+                                      </p>
+                                    </div>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
 
                         {/* Expandable Inline Artifact Reader & Audio Preview inside DispatchBoard */}
                         {isPreviewOpen && artifacts.length > 0 && (

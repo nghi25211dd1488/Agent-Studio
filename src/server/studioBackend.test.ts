@@ -224,3 +224,39 @@ test('StudioBackendEngine: Agent A -> Agent B relay chain preserves nextRoleKey 
   );
 });
 
+test('StudioBackendEngine: QA Self-Verification Checklist toggles violations and selfChecks accurately', () => {
+  const engine = new StudioBackendEngine({ persistFilePath: null });
+  const nowIso = '2026-11-28T06:30:00Z';
+
+  // Worker unchecks RULE_VI_TTS_MODEL on job-2 -> job enters waiting_qa and records violation
+  const afterUncheck = engine.setJobPolicyViolationsForPreview({
+    jobId: 'job-2',
+    violations: [
+      {
+        code: 'RULE_VI_TTS_MODEL',
+        message: 'Vi phạm RULE_VI_TTS_MODEL: Chưa xác nhận model TTS tiếng Việt là ElevenLabs eleven_v4.',
+      },
+    ],
+    nowIso,
+  });
+  const job2Flagged = afterUncheck.jobs.find((j) => j.id === 'job-2');
+  assert.ok(job2Flagged);
+  assert.equal(job2Flagged.status, 'waiting_qa');
+  assert.equal(job2Flagged.qaReport.passed, false);
+  assert.equal(job2Flagged.qaReport.selfChecks?.RULE_VI_TTS_MODEL, false);
+  assert.equal(job2Flagged.qaReport.selfChecks?.RULE_VOICE_FIXED, true);
+
+  // Worker checks all 4 rules -> violations cleared, job-2 returns to running
+  const afterReverify = engine.setJobPolicyViolationsForPreview({
+    jobId: 'job-2',
+    violations: [],
+    nowIso,
+  });
+  const job2Verified = afterReverify.jobs.find((j) => j.id === 'job-2');
+  assert.ok(job2Verified);
+  assert.equal(job2Verified.status, 'running');
+  assert.equal(job2Verified.qaReport.passed, true);
+  assert.equal(job2Verified.qaReport.selfChecks?.RULE_VI_TTS_MODEL, true);
+});
+
+

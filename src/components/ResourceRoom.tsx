@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Activity, AlertTriangle, CalendarClock } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Activity, AlertTriangle, CalendarClock, Clock } from 'lucide-react';
 import type { ResourceHealthStatus, ResourceProvider } from '../types/studio';
 import {
   computeDaysUntilExpiry,
@@ -9,9 +9,14 @@ import {
 
 type ResourceFilter = 'all' | 'healthy' | 'expiring_soon';
 
+/** 60-minute automated health check interval in milliseconds */
+export const AUTO_HEALTH_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
+
 interface ResourceRoomProps {
   resources: ResourceProvider[];
-  onCheckResourceHealth: () => Promise<void>;
+  onCheckResourceHealth: (options?: { silent?: boolean }) => Promise<void>;
+  /** Optional override for testing automated interval triggers */
+  autoRefreshIntervalMs?: number;
 }
 
 const HEALTH_DOT: Record<
@@ -41,17 +46,44 @@ const HEALTH_DOT: Record<
 export function ResourceRoom({
   resources,
   onCheckResourceHealth,
+  autoRefreshIntervalMs = AUTO_HEALTH_REFRESH_INTERVAL_MS,
 }: ResourceRoomProps) {
   const [filter, setFilter] = useState<ResourceFilter>('all');
   const [isChecking, setIsChecking] = useState(false);
+  const [lastAutoSyncAt, setLastAutoSyncAt] = useState<string>(() =>
+    new Date().toISOString()
+  );
 
-  const handleCheckHealth = async () => {
+  const onCheckRef = useRef(onCheckResourceHealth);
+  useEffect(() => {
+    onCheckRef.current = onCheckResourceHealth;
+  }, [onCheckResourceHealth]);
+
+  const runHealthRefresh = useCallback(async (silent: boolean) => {
     setIsChecking(true);
     try {
-      await onCheckResourceHealth();
+      await onCheckRef.current({ silent });
+      setLastAutoSyncAt(new Date().toISOString());
     } finally {
       setIsChecking(false);
     }
+  }, []);
+
+  // Automated 60-minute timer effect (plus immediate initial sync on mount)
+  useEffect(() => {
+    void runHealthRefresh(true);
+
+    const intervalId = window.setInterval(() => {
+      void runHealthRefresh(true);
+    }, autoRefreshIntervalMs);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [autoRefreshIntervalMs, runHealthRefresh]);
+
+  const handleManualCheckHealth = async () => {
+    await runHealthRefresh(false);
   };
 
   const isExpiringWithin14Days = (res: ResourceProvider) => {
@@ -89,7 +121,7 @@ export function ResourceRoom({
       aria-labelledby="heading-khu-e"
       className="scroll-mt-20 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900"
     >
-      {/* Standardized Module Header Bar + checkResourceHealth Button */}
+      {/* Standardized Module Header Bar + Auto-Refresh Status & checkResourceHealth Button */}
       <div className="flex flex-col gap-3 border-b border-slate-200 bg-slate-50/70 px-4 py-3 sm:px-5 lg:flex-row lg:items-center lg:justify-between dark:border-slate-800 dark:bg-slate-900/60">
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="rounded-md bg-slate-200/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
@@ -107,6 +139,14 @@ export function ResourceRoom({
               <span>{expiringSoonCount} nguồn còn &lt; 14 ngày</span>
             </span>
           )}
+          <span
+            data-testid="resource-auto-refresh-badge"
+            title={`Chu kỳ tự động kiểm tra sức khỏe mỗi 60 phút · Đồng bộ gần nhất: ${formatShortDateVi(lastAutoSyncAt)}`}
+            className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50/80 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
+          >
+            <Clock className="h-3 w-3" aria-hidden="true" />
+            <span>Tự động kiểm tra: mỗi 60 phút</span>
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -142,7 +182,7 @@ export function ResourceRoom({
           <button
             type="button"
             disabled={isChecking}
-            onClick={() => void handleCheckHealth()}
+            onClick={() => void handleManualCheckHealth()}
             data-action="checkResourceHealth"
             title='Action: checkResourceHealth({ providerIds: ["all"] })'
             className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#162d4b] disabled:opacity-60 dark:bg-sky-600 dark:hover:bg-sky-500"

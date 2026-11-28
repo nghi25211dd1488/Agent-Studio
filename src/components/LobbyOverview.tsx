@@ -1,35 +1,66 @@
 import {
+  AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   Clock3,
+  FastForward,
   HelpCircle,
   ListOrdered,
+  Pause,
+  Play,
   PlayCircle,
   ShieldCheck,
 } from 'lucide-react';
-import { SEAT_BY_KEY } from '../data/studioData';
-import type { Job, JobStatus } from '../types/studio';
+import { SEAT_BY_KEY, SEATS } from '../data/studioData';
+import type { Job, JobStatus, RoleKey } from '../types/studio';
 import {
   calculateProgressPercent,
   formatShortDateVi,
+  type PipelineAnalytics,
   type StudioStats,
 } from '../utils/studioLogic';
 import { StatusBadge } from './StatusBadge';
 
 interface LobbyOverviewProps {
   stats: StudioStats;
+  analytics: PipelineAnalytics;
   runningJobs: Job[];
   queuedJobs: Job[];
+  isAutoPilotActive: boolean;
+  onToggleAutoPilot: () => void;
+  onRunSingleAutoPilotStep: () => void;
   onSelectStatusFilter: (status: JobStatus) => void;
+  onSelectSeatFilter?: (roleKey: RoleKey) => void;
 }
+
+const PIPELINE_STATION_ORDER: RoleKey[] = [
+  'nghien-cuu',
+  'bien-kich',
+  'san-xuat',
+  'kiem-chung',
+  'neon',
+];
 
 export function LobbyOverview({
   stats,
+  analytics,
   runningJobs,
   queuedJobs,
+  isAutoPilotActive,
+  onToggleAutoPilot,
+  onRunSingleAutoPilotStep,
   onSelectStatusFilter,
+  onSelectSeatFilter,
 }: LobbyOverviewProps) {
   const handleJumpToBoard = (status: JobStatus) => {
     onSelectStatusFilter(status);
+    document
+      .getElementById('khu-c')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleJumpToSeatJobs = (roleKey: RoleKey) => {
+    onSelectSeatFilter?.(roleKey);
     document
       .getElementById('khu-c')
       ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -111,7 +142,7 @@ export function LobbyOverview({
       aria-labelledby="heading-khu-a"
       className="scroll-mt-20 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900"
     >
-      {/* Standardized Zone Header Bar */}
+      {/* Standardized Zone Header Bar + Auto-Pilot Pipeline Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-3 sm:px-5 dark:border-slate-800 dark:bg-slate-900/60">
         <div className="flex items-center gap-2.5">
           <span className="rounded-md bg-slate-200/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
@@ -121,12 +152,64 @@ export function LobbyOverview({
             id="heading-khu-a"
             className="text-sm font-bold tracking-tight text-slate-900 sm:text-base dark:text-slate-50"
           >
-            Sảnh &amp; Bảng trạng thái 6 mức thời gian thực
+            Sảnh &amp; Đồ thị Thông lượng Dây chuyền 6 Trạng thái
           </h1>
         </div>
-        <p className="font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
-          Tổng cộng {stats.total} việc trên hệ thống
-        </p>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+            Hoàn thành dây chuyền:{' '}
+            <strong className="text-slate-900 dark:text-slate-100">
+              {analytics.overallCompletionPercent}%
+            </strong>{' '}
+            · Chuẩn QA:{' '}
+            <strong className="text-emerald-700 dark:text-emerald-400">
+              {analytics.qaCompliancePercent}%
+            </strong>{' '}
+            · Thời lượng thu âm:{' '}
+            <strong className="text-slate-900 dark:text-slate-100">
+              ~{analytics.estimatedNarrationMinutes} phút
+            </strong>
+          </span>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onRunSingleAutoPilotStep}
+              data-testid="btn-step-autopilot"
+              title="Tiến thêm 1 nhịp dây chuyền tự động (bumpJobProgress / khởi chạy việc xếp hàng)"
+              className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Chạy 1 nhịp</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleAutoPilot}
+              data-testid="btn-toggle-autopilot"
+              aria-pressed={isAutoPilotActive}
+              title="Bật/tắt cơ chế Tự hành mô phỏng dây chuyền đa tác tử (tự động đẩy tiến độ mỗi 8 giây)"
+              className={`inline-flex min-h-[30px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                isAutoPilotActive
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              {isAutoPilotActive ? (
+                <>
+                  <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Auto-Pilot: Đang bật (8s)</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Auto-Pilot: Tắt</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* 6-State KPI Counter Grid (Section 2.1 & Section 5) */}
@@ -158,6 +241,80 @@ export function LobbyOverview({
             </button>
           );
         })}
+      </div>
+
+      {/* Multi-Agent Topology & Bottleneck Intelligence Bar (LangGraph / CrewAI Enterprise pattern) */}
+      <div
+        data-testid="pipeline-topology-bar"
+        className="border-b border-slate-200 bg-slate-50/40 px-4 py-3 sm:px-5 dark:border-slate-800 dark:bg-slate-950/30"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 text-xs">
+          <div className="font-semibold text-slate-800 dark:text-slate-200">
+            Đồ thị Dây chuyền Đa Tác tử (Agent A → Agent B) &amp; Phân tích Điểm
+            nghẽn
+          </div>
+          {analytics.bottleneckReason && (
+            <div
+              data-testid="pipeline-bottleneck-banner"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-800 dark:text-amber-300"
+            >
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Điểm chú ý: {analytics.bottleneckReason}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+          {PIPELINE_STATION_ORDER.map((roleKey, idx) => {
+            const seat =
+              SEAT_BY_KEY[roleKey] ??
+              SEATS.find((s) => s.roleKey === roleKey)!;
+            const load = analytics.seatWorkloads[roleKey];
+            const isBottleneck = analytics.bottleneckRoleKey === roleKey;
+
+            return (
+              <div
+                key={roleKey}
+                className="flex items-center gap-1.5"
+                data-testid={`topology-node-${roleKey}`}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleJumpToSeatJobs(roleKey)}
+                  className={`min-w-0 flex-1 rounded-lg border p-2.5 text-left transition-colors ${
+                    seat.standby
+                      ? 'border-slate-200 bg-slate-100/70 opacity-75 dark:border-slate-800 dark:bg-slate-900/50'
+                      : isBottleneck
+                        ? 'border-amber-300 bg-amber-50/60 hover:bg-amber-50 dark:border-amber-800 dark:bg-amber-950/25'
+                        : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="min-w-0 truncate text-xs font-bold text-slate-900 dark:text-slate-100">
+                      {idx + 1}. {seat.shortTitle} ({seat.agentName})
+                    </span>
+                    <span className="font-mono text-[11px] font-semibold text-slate-500 tabular-nums whitespace-nowrap shrink-0 dark:text-slate-400">
+                      {seat.standby ? 'Dự phòng' : `${load.utilizationPercent}% tải`}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-center gap-2 font-mono text-[11px] text-slate-600 tabular-nums dark:text-slate-400">
+                    <span>Chạy: {load.activeCount}</span>
+                    <span>·</span>
+                    <span>Chờ: {load.queuedCount + load.waitingCount}</span>
+                    <span>·</span>
+                    <span>Xong: {load.doneCount}</span>
+                  </div>
+                </button>
+                {idx < PIPELINE_STATION_ORDER.length - 1 && (
+                  <ArrowRight
+                    className="hidden h-3.5 w-3.5 shrink-0 text-slate-400 lg:block"
+                    aria-hidden="true"
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* Live Running + Queued Pipeline List with Progress Bars */}

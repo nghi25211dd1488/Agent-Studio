@@ -1,4 +1,4 @@
-import { Moon, RefreshCw, Sun } from 'lucide-react';
+import { Command, Moon, RefreshCw, Sun } from 'lucide-react';
 
 interface StudioHeaderProps {
   isDark: boolean;
@@ -8,6 +8,7 @@ interface StudioHeaderProps {
   isRefreshing: boolean;
   onRefresh: () => void;
   onJumpToBossDesk?: () => void;
+  onOpenCommandPalette?: () => void;
 }
 
 const NAV_ITEMS = [
@@ -27,13 +28,14 @@ export function StudioHeader({
   isRefreshing,
   onRefresh,
   onJumpToBossDesk,
+  onOpenCommandPalette,
 }: StudioHeaderProps) {
   const totalBossItems = pendingApprovalCount + openQuestionCount;
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs dark:border-slate-800 dark:bg-slate-950/95">
-      <div className="mx-auto flex min-h-14 max-w-7xl flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-6 lg:px-8">
-        <div className="flex items-center gap-4">
+      <div className="mx-auto flex min-h-14 max-w-7xl items-center justify-between gap-2 px-3 py-2 sm:px-6 lg:px-8">
+        <div className="flex min-w-0 items-center gap-3">
           <a
             href="#khu-f"
             onClick={onJumpToBossDesk}
@@ -47,13 +49,13 @@ export function StudioHeader({
 
           <nav
             aria-label="Điều hướng 6 khu vực văn phòng"
-            className="hidden xl:flex items-center gap-1"
+            className="hidden lg:flex items-center gap-0.5 overflow-x-auto"
           >
             {NAV_ITEMS.map((item) => (
               <a
                 key={item.href}
                 href={item.href}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-slate-600 whitespace-nowrap shrink-0 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white"
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-600 whitespace-nowrap shrink-0 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white"
               >
                 <span className="font-mono text-[11px] font-semibold text-slate-400 dark:text-slate-500">
                   {item.code}.
@@ -64,7 +66,24 @@ export function StudioHeader({
           </nav>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Global Command Palette Button (⌘K / Ctrl+K) */}
+          {onOpenCommandPalette && (
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              data-testid="btn-open-command-palette"
+              title="Mở bảng lệnh nhanh & tìm kiếm tức thời (Ctrl+K / ⌘K)"
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Command className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <span className="hidden md:inline">Lệnh nhanh</span>
+              <kbd className="rounded border border-slate-200 bg-white px-1 py-0.5 font-mono text-[10px] font-semibold text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
+                ⌘K
+              </kbd>
+            </button>
+          )}
+
           {/* Always-visible V2 Header Badges: [Chờ duyệt: n] [Câu hỏi mở: n] */}
           <a
             href="#khu-f"

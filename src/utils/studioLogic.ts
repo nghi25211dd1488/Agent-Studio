@@ -839,3 +839,280 @@ export function formatDateOnlyVi(isoString: string | null): string {
   const year = date.getFullYear();
   return `${day}/${month}/${year}`;
 }
+
+/**
+ * Normalizes Vietnamese text (strips diacritics and lowercases) for instant accent-insensitive search.
+ */
+export function normalizeSearchVi(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .trim();
+}
+
+export interface JobSearchCriteria {
+  query?: string;
+  roleKey?: RoleKey | 'all';
+  onlyQaViolations?: boolean;
+}
+
+/**
+ * Filters jobs by accent-insensitive search query, seat roleKey, and QA violation flag.
+ */
+export function filterJobsByCriteria(
+  jobs: readonly Job[],
+  criteria: JobSearchCriteria
+): Job[] {
+  const normalizedQuery = criteria.query
+    ? normalizeSearchVi(criteria.query)
+    : '';
+  const queryTokens = normalizedQuery
+    ? normalizedQuery.split(/\s+/).filter(Boolean)
+    : [];
+  const roleFilter = criteria.roleKey ?? 'all';
+  const onlyViolations = Boolean(criteria.onlyQaViolations);
+
+  return jobs.filter((job) => {
+    if (roleFilter !== 'all' && job.roleKey !== roleFilter) {
+      return false;
+    }
+    if (onlyViolations && (job.qaReport?.violations?.length ?? 0) === 0) {
+      return false;
+    }
+    if (queryTokens.length === 0) {
+      return true;
+    }
+
+    const haystack = normalizeSearchVi(
+      `${job.title} ${job.detail} ${job.roleKey} ${job.nextRoleKey ?? ''} ${job.slug} tập ${job.episodeNumber ?? ''} ${job.language ?? ''}`
+    );
+    return queryTokens.every((token) => haystack.includes(token));
+  });
+}
+
+export interface SeatWorkloadMetric {
+  roleKey: RoleKey;
+  activeCount: number;
+  queuedCount: number;
+  waitingCount: number;
+  doneCount: number;
+  totalAssigned: number;
+  utilizationPercent: number;
+}
+
+export interface PipelineAnalytics {
+  overallCompletionPercent: number;
+  qaCompliancePercent: number;
+  totalArtifactsCount: number;
+  totalRevisionCount: number;
+  estimatedNarrationMinutes: number;
+  bottleneckRoleKey: RoleKey | null;
+  bottleneckReason: string | null;
+  seatWorkloads: Record<RoleKey, SeatWorkloadMetric>;
+}
+
+const ALL_ROLE_KEYS: readonly RoleKey[] = [
+  'nghien-cuu',
+  'bien-kich',
+  'san-xuat',
+  'kiem-chung',
+  'neon',
+];
+
+/**
+ * Estimates voice narration duration in minutes based on character count (~950 chars/min for slow storytelling).
+ */
+export function estimateVoiceDurationMinutes(characterCount?: number): number {
+  if (!characterCount || characterCount <= 0) return 0;
+  return Math.max(1, Math.round(characterCount / 950));
+}
+
+/**
+ * Computes deep multi-agent pipeline topology analytics, bottleneck detection, QA compliance rate,
+ * and seat utilization inspired by LangGraph Studio & CrewAI Enterprise observability.
+ */
+export function computePipelineAnalytics(
+  jobs: readonly Job[],
+  questions: readonly AgentQuestion[] = [],
+  approvals: readonly ApprovalRequest[] = []
+): PipelineAnalytics {
+  const seatWorkloads = {} as Record<RoleKey, SeatWorkloadMetric>;
+  for (const key of ALL_ROLE_KEYS) {
+    seatWorkloads[key] = {
+      roleKey: key,
+      activeCount: 0,
+      queuedCount: 0,
+      waitingCount: 0,
+      doneCount: 0,
+      totalAssigned: 0,
+      utilizationPercent: 0,
+    };
+  }
+
+  let totalProgressRatio = 0;
+  let qaPassingJobs = 0;
+  let totalArtifactsCount = 0;
+  let totalRevisionCount = 0;
+  let estimatedNarrationMinutes = 0;
+
+  for (const job of jobs) {
+    const bucket = seatWorkloads[job.roleKey];
+    if (bucket) {
+      bucket.totalAssigned += 1;
+      if (job.status === 'running' || job.status === 'waiting_qa') {
+        bucket.activeCount += 1;
+      } else if (job.status === 'queued') {
+        bucket.queuedCount += 1;
+      } else if (
+        job.status === 'waiting_user' ||
+        job.status === 'paused_for_input'
+      ) {
+        bucket.waitingCount += 1;
+      } else if (job.status === 'done') {
+        bucket.doneCount += 1;
+      }
+    }
+
+    if (job.status === 'done') {
+      totalProgressRatio += 1;
+    } else if (job.progressTotal > 0) {
+      totalProgressRatio += Math.min(
+        1,
+        Math.max(0, job.progressDone / job.progressTotal)
+      );
+    } else if (job.status === 'waiting_user' || job.status === 'waiting_qa') {
+      totalProgressRatio += 0.85;
+    } else if (job.status === 'running') {
+      totalProgressRatio += 0.5;
+    }
+
+    if ((job.qaReport?.violations?.length ?? 0) === 0) {
+      qaPassingJobs += 1;
+    }
+
+    totalArtifactsCount += job.artifacts?.length ?? 0;
+    totalRevisionCount += job.revisionCount ?? 0;
+
+    for (const art of job.artifacts ?? []) {
+      if (art.previewDurationSec && art.previewDurationSec > 0) {
+        estimatedNarrationMinutes += Math.max(
+          1,
+          Math.round(art.previewDurationSec / 60)
+        );
+      } else if (art.characterCount && art.characterCount > 0) {
+        estimatedNarrationMinutes += estimateVoiceDurationMinutes(
+          art.characterCount
+        );
+      }
+    }
+  }
+
+  for (const key of ALL_ROLE_KEYS) {
+    const metric = seatWorkloads[key];
+    if (key === 'neon') {
+      metric.utilizationPercent = 0;
+    } else {
+      const activeLoad =
+        metric.activeCount * 55 +
+        metric.waitingCount * 30 +
+        metric.queuedCount * 20;
+      metric.utilizationPercent = Math.min(100, activeLoad);
+    }
+  }
+
+  const overallCompletionPercent =
+    jobs.length > 0 ? Math.round((totalProgressRatio / jobs.length) * 100) : 0;
+  const qaCompliancePercent =
+    jobs.length > 0 ? Math.round((qaPassingJobs / jobs.length) * 100) : 100;
+
+  // Bottleneck detection priority:
+  // 1. Open question pausing a job
+  // 2. Job with QA policy violation
+  // 3. Pending approval waiting on Boss Desk
+  // 4. Seat with highest active + queued backlog
+  let bottleneckRoleKey: RoleKey | null = null;
+  let bottleneckReason: string | null = null;
+
+  const openQ = questions.find((q) => q.status === 'open');
+  const violatingJob = jobs.find(
+    (j) => (j.qaReport?.violations?.length ?? 0) > 0
+  );
+  const pendingApr = approvals.find((a) => a.status === 'pending');
+
+  if (openQ) {
+    bottleneckRoleKey = openQ.fromRoleKey;
+    bottleneckReason = `Đang tạm dừng chờ Chủ Studio chốt câu hỏi mở tại ghế ${openQ.fromRoleKey}`;
+  } else if (violatingJob) {
+    bottleneckRoleKey = violatingJob.roleKey;
+    bottleneckReason = `Cổng QA chặn bàn giao tại ghế ${violatingJob.roleKey} (${violatingJob.qaReport.violations.map((v) => v.code).join(', ')})`;
+  } else if (pendingApr) {
+    bottleneckRoleKey = pendingApr.fromRoleKey;
+    bottleneckReason = `Có thẻ nghiệm thu từ ${pendingApr.fromRoleKey} đang chờ Chủ Studio duyệt chuyển sang ${pendingApr.suggestedNextRoleKey}`;
+  } else {
+    let maxBacklog = 0;
+    for (const key of ALL_ROLE_KEYS) {
+      if (key === 'neon') continue;
+      const m = seatWorkloads[key];
+      const backlog = m.activeCount + m.queuedCount + m.waitingCount;
+      if (backlog > maxBacklog) {
+        maxBacklog = backlog;
+        bottleneckRoleKey = key;
+        bottleneckReason = `Ghế ${key} đang gánh ${backlog} đầu việc trong dây chuyền`;
+      }
+    }
+  }
+
+  return {
+    overallCompletionPercent,
+    qaCompliancePercent,
+    totalArtifactsCount,
+    totalRevisionCount,
+    estimatedNarrationMinutes,
+    bottleneckRoleKey,
+    bottleneckReason,
+    seatWorkloads,
+  };
+}
+
+export interface AutoPilotStepCandidate {
+  type: 'bump_progress' | 'start_queued';
+  jobId: string;
+  jobTitle: string;
+  roleKey: RoleKey;
+}
+
+/**
+ * Determines the next safe automated pipeline tick action:
+ * 1. First running job that still has remaining progress steps (`bump_progress`).
+ * 2. Otherwise, first queued job that can be transitioned to `running` (`start_queued`).
+ */
+export function findNextAutoPilotAction(
+  jobs: readonly Job[]
+): AutoPilotStepCandidate | null {
+  const runningBumpable = jobs.find(
+    (j) => j.status === 'running' && canBumpJobProgress(j)
+  );
+  if (runningBumpable) {
+    return {
+      type: 'bump_progress',
+      jobId: runningBumpable.id,
+      jobTitle: runningBumpable.title,
+      roleKey: runningBumpable.roleKey,
+    };
+  }
+
+  const queuedJob = jobs.find((j) => j.status === 'queued');
+  if (queuedJob) {
+    return {
+      type: 'start_queued',
+      jobId: queuedJob.id,
+      jobTitle: queuedJob.title,
+      roleKey: queuedJob.roleKey,
+    };
+  }
+
+  return null;
+}
+

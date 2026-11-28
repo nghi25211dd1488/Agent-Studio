@@ -489,8 +489,29 @@ export function OfficeScene3D({
       frameId = window.setTimeout(poll, 5);
     }
 
+    let isContainerVisible = true;
+    const visibilityObserver =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              for (const entry of entries) {
+                isContainerVisible = entry.isIntersecting;
+              }
+            },
+            { threshold: 0.05 }
+          )
+        : null;
+    visibilityObserver?.observe(container);
+
     const tick = () => {
       if (disposed) return;
+
+      // Performance optimization: skip WebGL draw when scrolled out of viewport or tab is hidden
+      if (!isContainerVisible || document.hidden) {
+        lastTime = performance.now();
+        frameId = window.setTimeout(tick, 250) as unknown as number;
+        return;
+      }
 
       const now = performance.now();
       const dt = Math.min((now - lastTime) / 1000, 0.12);
@@ -704,6 +725,7 @@ export function OfficeScene3D({
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      visibilityObserver?.disconnect();
       resizeObserver.disconnect();
       controls.removeEventListener('start', handleControlsStart);
       controls.dispose();

@@ -18,12 +18,17 @@ import {
   calculateProgressPercent,
   canBumpJobProgress,
   computeDaysUntilExpiry,
+  computePipelineAnalytics,
   computeStudioStats,
   createDispatchRecord,
+  estimateVoiceDurationMinutes,
+  filterJobsByCriteria,
+  findNextAutoPilotAction,
   getDeskCompletedCount,
   getDeskCurrentJob,
   getDeskWaitingJob,
   groupJobsByStatus,
+  normalizeSearchVi,
   promoteDispatchRecord,
   removeDispatchById,
   validateStudioPolicy,
@@ -250,3 +255,44 @@ test('bumpJobProgress increments by 1, clamps at progressTotal, and ignores unst
   assert.equal(canBumpJobProgress(jobs[0]), false);
   assert.equal(calculateProgressPercent(jobs[0]), 100);
 });
+
+test('normalizeSearchVi and filterJobsByCriteria match accent-insensitive queries and role filters', () => {
+  assert.equal(
+    normalizeSearchVi('Thợ làm bánh ở Pompeii — Dũng Anda'),
+    'tho lam banh o pompeii — dung anda'
+  );
+
+  const pompeiiViJobs = filterJobsByCriteria(INITIAL_JOBS, {
+    query: 'nguoi giat do pompeii',
+  });
+  assert.equal(pompeiiViJobs.length, 1);
+
+  const ep1Jobs = filterJobsByCriteria(INITIAL_JOBS, {
+    query: 'tap 1',
+  });
+  assert.equal(ep1Jobs.length, 3);
+
+  const sanXuatOnly = filterJobsByCriteria(INITIAL_JOBS, {
+    roleKey: 'san-xuat',
+  });
+  assert.equal(sanXuatOnly.length, 2);
+});
+
+test('computePipelineAnalytics and findNextAutoPilotAction detect bottlenecks and next automated tick', () => {
+  const analytics = computePipelineAnalytics(
+    INITIAL_JOBS,
+    INITIAL_QUESTIONS,
+    INITIAL_APPROVALS
+  );
+  assert.equal(analytics.qaCompliancePercent, 100);
+  assert.ok(analytics.overallCompletionPercent >= 80);
+  assert.equal(analytics.bottleneckRoleKey, 'san-xuat');
+  assert.ok(analytics.estimatedNarrationMinutes > 0);
+  assert.equal( estimateVoiceDurationMinutes(19000), 20);
+
+  const nextStep = findNextAutoPilotAction(INITIAL_JOBS);
+  assert.ok(nextStep);
+  assert.equal(nextStep.type, 'bump_progress');
+  assert.equal(nextStep.jobId, 'job-2');
+});
+

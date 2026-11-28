@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   addDispatch,
   answerQuestion,
@@ -16,6 +16,10 @@ import {
 } from './api/studioActions';
 import { BossDesk } from './components/BossDesk';
 import { BriefIntakeDesk } from './components/BriefIntakeDesk';
+import {
+  CommandPaletteModal,
+  type ActiveZoneId,
+} from './components/CommandPaletteModal';
 import { DispatchBoard, type BoardFilter } from './components/DispatchBoard';
 import { LobbyOverview } from './components/LobbyOverview';
 import { OfficeFloorPlan } from './components/OfficeFloorPlan';
@@ -23,28 +27,28 @@ import { ResourceRoom } from './components/ResourceRoom';
 import { StudioFooter } from './components/StudioFooter';
 import { StudioHeader } from './components/StudioHeader';
 import type {
+  ApprovalRequest,
   JobStatus,
   PolicyViolation,
   RoleKey,
   StudioData,
 } from './types/studio';
-import { computeStudioStats, groupJobsByStatus } from './utils/studioLogic';
-
-type ActiveZone =
-  | 'all'
-  | 'khu-f'
-  | 'khu-a'
-  | 'khu-b'
-  | 'khu-c'
-  | 'khu-d'
-  | 'khu-e';
+import {
+  computePipelineAnalytics,
+  computeStudioStats,
+  findNextAutoPilotAction,
+  groupJobsByStatus,
+} from './utils/studioLogic';
 
 export default function App() {
   const [studio, setStudio] = useState<StudioData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [boardFilter, setBoardFilter] = useState<BoardFilter>('all');
-  const [activeZone, setActiveZone] = useState<ActiveZone>('all');
+  const [roleFilter, setRoleFilter] = useState<RoleKey | 'all'>('all');
+  const [activeZone, setActiveZone] = useState<ActiveZoneId>('all');
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [isAutoPilotActive, setIsAutoPilotActive] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof document === 'undefined') return false;
@@ -60,6 +64,18 @@ export default function App() {
     const timer = window.setTimeout(() => setNotice(null), 4000);
     return () => window.clearTimeout(timer);
   }, [notice]);
+
+  // Global keyboard shortcut: Ctrl+K / Cmd+K to open Command Palette
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, []);
 
   const loadStudio = useCallback(
     async (isManualRefresh = false) => {
@@ -132,17 +148,23 @@ export default function App() {
     );
   };
 
-  const handleUpdateJobStatus = async (id: string, status: JobStatus) => {
-    const next = await updateJobStatus({ id, status });
-    setStudio(next);
-    showNotice(`Đã cập nhật trạng thái việc sang ${status} (updateJobStatus).`);
-  };
+  const handleUpdateJobStatus = useCallback(
+    async (id: string, status: JobStatus) => {
+      const next = await updateJobStatus({ id, status });
+      setStudio(next);
+      showNotice(`Đã cập nhật trạng thái việc sang ${status} (updateJobStatus).`);
+    },
+    [showNotice]
+  );
 
-  const handleBumpJobProgress = async (id: string) => {
-    const next = await bumpJobProgress({ id });
-    setStudio(next);
-    showNotice('Đã tăng tiến độ công việc thêm 1 bước (bumpJobProgress).');
-  };
+  const handleBumpJobProgress = useCallback(
+    async (id: string) => {
+      const next = await bumpJobProgress({ id });
+      setStudio(next);
+      showNotice('Đã tăng tiến độ công việc thêm 1 bước (bumpJobProgress).');
+    },
+    [showNotice]
+  );
 
   const handleSubmitForApproval = async (params: {
     jobId: string;
@@ -207,13 +229,18 @@ export default function App() {
     );
   };
 
-  const handleCheckResourceHealth = async () => {
-    const next = await checkResourceHealth({ providerIds: ['all'] });
-    setStudio(next);
-    showNotice(
-      'Đã kiểm tra tình trạng sức khỏe và hạn dùng cho toàn bộ 10 nguồn AI (checkResourceHealth).'
-    );
-  };
+  const handleCheckResourceHealth = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const next = await checkResourceHealth({ providerIds: ['all'] });
+      setStudio(next);
+      if (!options?.silent) {
+        showNotice(
+          'Đã kiểm tra tình trạng sức khỏe và hạn dùng cho toàn bộ 10 nguồn AI (checkResourceHealth).'
+        );
+      }
+    },
+    [showNotice]
+  );
 
   const handleTogglePolicyViolationPreview = async (
     jobId: string,
@@ -239,14 +266,59 @@ export default function App() {
   const presences = studio?.presences ?? [];
   const resources = studio?.resources ?? [];
 
-  const stats = computeStudioStats(jobs);
-  const grouped = groupJobsByStatus(jobs);
-  const pendingApprovalCount = approvals.filter(
-    (a) => a.status === 'pending'
-  ).length;
-  const openQuestionCount = questions.filter((q) => q.status === 'open').length;
+  const handleRunSingleAutoPilotStep = useCallback(async () => {
+    const candidate = findNextAutoPilotAction(jobs);
+    if (!candidate) {
+      showNotice(
+        'Dây chuyền Auto-Pilot: Toàn bộ việc đang chạy đã đạt 100% bước tiến độ hoặc đang chờ Chủ Studio phê duyệt.'
+      );
+      return;
+    }
 
-  const zoneTabs: { id: ActiveZone; label: string }[] = [
+    if (candidate.type === 'bump_progress') {
+      const next = await bumpJobProgress({ id: candidate.jobId });
+      setStudio(next);
+      showNotice(
+        `Auto-Pilot (+1 bước): Đã đẩy tiến độ cho "${candidate.jobTitle}" tại ghế ${candidate.roleKey} (bumpJobProgress).`
+      );
+    } else {
+      const next = await updateJobStatus({
+        id: candidate.jobId,
+        status: 'running',
+      });
+      setStudio(next);
+      showNotice(
+        `Auto-Pilot (Khởi chạy): Đã chuyển "${candidate.jobTitle}" từ xếp hàng sang Đang chạy tại ghế ${candidate.roleKey} (updateJobStatus).`
+      );
+    }
+  }, [jobs, showNotice]);
+
+  // Live Multi-Agent Auto-Pilot simulation timer (every 8 seconds when toggled on)
+  useEffect(() => {
+    if (!isAutoPilotActive) return;
+    const intervalId = window.setInterval(() => {
+      void handleRunSingleAutoPilotStep();
+    }, 8000);
+    return () => window.clearInterval(intervalId);
+  }, [isAutoPilotActive, handleRunSingleAutoPilotStep]);
+
+  const stats = useMemo(() => computeStudioStats(jobs), [jobs]);
+  const grouped = useMemo(() => groupJobsByStatus(jobs), [jobs]);
+  const pipelineAnalytics = useMemo(
+    () => computePipelineAnalytics(jobs, questions, approvals),
+    [jobs, questions, approvals]
+  );
+
+  const pendingApprovalCount = useMemo(
+    () => approvals.filter((a) => a.status === 'pending').length,
+    [approvals]
+  );
+  const openQuestionCount = useMemo(
+    () => questions.filter((q) => q.status === 'open').length,
+    [questions]
+  );
+
+  const zoneTabs: { id: ActiveZoneId; label: string }[] = [
     { id: 'all', label: 'Tất cả 6 phân khu' },
     {
       id: 'khu-f',
@@ -259,6 +331,15 @@ export default function App() {
     { id: 'khu-e', label: `E · Tài nguyên (${resources.length})` },
   ];
 
+  const handleQuickApproveFromPalette = (apr: ApprovalRequest) => {
+    void handleApproveAndHandoff({
+      approvalId: apr.id,
+      targetRoleKey: apr.suggestedNextRoleKey,
+      overrideBrief: apr.suggestedNextBrief,
+      autoStart: true,
+    });
+  };
+
   return (
     <div className="min-h-screen bg-slate-100/80 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
       <StudioHeader
@@ -268,9 +349,44 @@ export default function App() {
         openQuestionCount={openQuestionCount}
         isRefreshing={isRefreshing}
         onRefresh={() => void loadStudio(true)}
+        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
         onJumpToBossDesk={() => {
           if (activeZone !== 'all') setActiveZone('khu-f');
         }}
+      />
+
+      <CommandPaletteModal
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        jobs={jobs}
+        approvals={approvals}
+        questions={questions}
+        isAutoPilotActive={isAutoPilotActive}
+        onToggleAutoPilot={() => setIsAutoPilotActive((prev) => !prev)}
+        onRunSingleAutoPilotStep={() => void handleRunSingleAutoPilotStep()}
+        onJumpToZone={(zone, anchorId) => {
+          setActiveZone(zone);
+          if (anchorId) {
+            window.setTimeout(() => {
+              document
+                .getElementById(anchorId)
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 60);
+          }
+        }}
+        onFilterBySeat={(roleKey) => {
+          setRoleFilter(roleKey);
+          setBoardFilter('all');
+          if (activeZone !== 'all') setActiveZone('khu-c');
+          window.setTimeout(() => {
+            document
+              .getElementById('khu-c')
+              ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 60);
+        }}
+        onBumpJobProgress={(jobId) => void handleBumpJobProgress(jobId)}
+        onQuickApprove={handleQuickApproveFromPalette}
+        onCheckResourceHealth={() => void handleCheckResourceHealth()}
       />
 
       <main className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:px-6 lg:px-8">
@@ -303,7 +419,7 @@ export default function App() {
           </div>
 
           <span className="hidden text-xs text-slate-400 xl:inline dark:text-slate-500">
-            Hợp đồng v2: 6 khu · 6 trạng thái · 12 action
+            Hợp đồng v2: 6 khu · 6 trạng thái · 12 action · Phím tắt ⌘K
           </span>
         </div>
 
@@ -339,14 +455,25 @@ export default function App() {
               />
             )}
 
-            {/* 2. KHU A — SẢNH & BẢNG TRẠNG THÁI (6 trạng thái + running & queued) */}
+            {/* 2. KHU A — SẢNH & ĐỒ THỊ THÔNG LƯỢNG DÂY CHUYỀN 6 TRẠNG THÁI */}
             {(activeZone === 'all' || activeZone === 'khu-a') && (
               <LobbyOverview
                 stats={stats}
+                analytics={pipelineAnalytics}
                 runningJobs={grouped.running}
                 queuedJobs={grouped.queued}
+                isAutoPilotActive={isAutoPilotActive}
+                onToggleAutoPilot={() => setIsAutoPilotActive((prev) => !prev)}
+                onRunSingleAutoPilotStep={() =>
+                  void handleRunSingleAutoPilotStep()
+                }
                 onSelectStatusFilter={(status) => {
                   setBoardFilter(status);
+                  if (activeZone !== 'all') setActiveZone('khu-c');
+                }}
+                onSelectSeatFilter={(roleKey) => {
+                  setRoleFilter(roleKey);
+                  setBoardFilter('all');
                   if (activeZone !== 'all') setActiveZone('khu-c');
                 }}
               />
@@ -362,12 +489,14 @@ export default function App() {
               />
             )}
 
-            {/* 4. KHU C — PHÒNG ĐIỀU PHỐI (Bảng việc 6 trạng thái + revisionCount + artifacts + qaReport + Agent A -> B) */}
+            {/* 4. KHU C — PHÒNG ĐIỀU PHỐI (Bảng việc 6 trạng thái + Kanban 6 cột + Tìm kiếm + Checklist QA + Agent A -> B) */}
             {(activeZone === 'all' || activeZone === 'khu-c') && (
               <DispatchBoard
                 jobs={jobs}
                 activeFilter={boardFilter}
                 onChangeFilter={setBoardFilter}
+                selectedRoleFilter={roleFilter}
+                onChangeRoleFilter={setRoleFilter}
                 onUpdateJobStatus={(id, status) =>
                   void handleUpdateJobStatus(id, status)
                 }

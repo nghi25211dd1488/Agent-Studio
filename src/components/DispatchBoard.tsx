@@ -1,19 +1,25 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
+  Columns3,
   ExternalLink,
   FileCheck2,
   FileText,
   HelpCircle,
+  LayoutList,
   Plus,
   RotateCcw,
+  Search,
   Send,
   ShieldAlert,
   ShieldCheck,
   Volume2,
+  X,
 } from 'lucide-react';
 import {
   POLICY_RULE_DEFINITIONS,
@@ -27,6 +33,28 @@ import type {
   PolicyViolation,
   RoleKey,
 } from '../types/studio';
+
+const QA_RULE_SHORT_LABELS: Record<
+  PolicyRuleCode,
+  { categoryLabel: string; tagVi: string }
+> = {
+  RULE_VI_TTS_MODEL: {
+    categoryLabel: 'TTS model',
+    tagVi: 'ElevenLabs eleven_v4',
+  },
+  RULE_VOICE_FIXED: {
+    categoryLabel: 'Voice fix',
+    tagVi: 'Giọng cố định Dũng Anda',
+  },
+  RULE_EP2_BGM: {
+    categoryLabel: 'Music presence',
+    tagVi: 'Nhạc nền ambient từ đầu (Tập 2+)',
+  },
+  RULE_NO_HYDROGEN_FINAL: {
+    categoryLabel: 'Final model gate',
+    tagVi: 'Tách biệt Hydrogen khỏi bản cuối',
+  },
+};
 import {
   ALL_JOB_STATUSES,
   ALL_POLICY_RULE_CODES,
@@ -34,6 +62,7 @@ import {
   buildViolationsFromSelfChecks,
   calculateProgressPercent,
   canBumpJobProgress,
+  filterJobsByCriteria,
   formatShortDateVi,
   getDefaultNextRoleKey,
   getJobSelfChecks,
@@ -42,11 +71,14 @@ import {
 import { JOB_STATUS_META, StatusBadge } from './StatusBadge';
 
 export type BoardFilter = 'all' | JobStatus;
+export type BoardViewMode = 'list' | 'kanban';
 
 interface DispatchBoardProps {
   jobs: Job[];
   activeFilter: BoardFilter;
   onChangeFilter: (filter: BoardFilter) => void;
+  selectedRoleFilter?: RoleKey | 'all';
+  onChangeRoleFilter?: (role: RoleKey | 'all') => void;
   onUpdateJobStatus: (id: string, status: JobStatus) => void;
   onBumpJobProgress: (id: string) => void;
   onSubmitForApproval: (params: {
@@ -116,6 +148,8 @@ export function DispatchBoard({
   jobs,
   activeFilter,
   onChangeFilter,
+  selectedRoleFilter,
+  onChangeRoleFilter,
   onUpdateJobStatus,
   onBumpJobProgress,
   onSubmitForApproval,
@@ -132,11 +166,34 @@ export function DispatchBoard({
     Record<string, RoleKey>
   >({});
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [internalRoleFilter, setInternalRoleFilter] = useState<
+    RoleKey | 'all'
+  >('all');
+  const [viewMode, setViewMode] = useState<BoardViewMode>('list');
 
-  const grouped = groupJobsByStatus(jobs);
+  const activeRoleFilter = selectedRoleFilter ?? internalRoleFilter;
+  const handleRoleFilterChange = (role: RoleKey | 'all') => {
+    setInternalRoleFilter(role);
+    onChangeRoleFilter?.(role);
+  };
+
+  const filteredJobs = useMemo(
+    () =>
+      filterJobsByCriteria(jobs, {
+        query: searchQuery,
+        roleKey: activeRoleFilter,
+      }),
+    [jobs, searchQuery, activeRoleFilter]
+  );
+
+  const grouped = useMemo(
+    () => groupJobsByStatus(filteredJobs),
+    [filteredJobs]
+  );
 
   const filterTabs: { id: BoardFilter; label: string; count: number }[] = [
-    { id: 'all', label: 'Tất cả', count: jobs.length },
+    { id: 'all', label: 'Tất cả', count: filteredJobs.length },
     { id: 'queued', label: 'Đang xếp hàng', count: grouped.queued.length },
     { id: 'running', label: 'Đang chạy', count: grouped.running.length },
     {
@@ -287,8 +344,212 @@ export function DispatchBoard({
         </div>
       </div>
 
-      {/* Grouped Job Rows */}
-      <div className="divide-y divide-slate-200 dark:divide-slate-800">
+      {/* High-Speed Multi-Dimensional Search, Seat Filter & View Mode Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2.5 text-xs sm:px-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-1 flex-wrap items-center gap-2">
+          <div className="relative min-w-[220px] flex-1 max-w-md">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              data-testid="dispatch-search-input"
+              placeholder="Tìm nhanh theo tên tập (vd: Pompeii, Thợ làm bánh), ghế, trạng thái..."
+              className="min-h-[32px] w-full rounded-lg border border-slate-200 bg-slate-50/70 py-1 pr-7 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A5F] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-100"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Xóa từ khóa tìm kiếm"
+                className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <select
+            aria-label="Lọc công việc theo ghế chuyên trách"
+            data-testid="dispatch-role-filter"
+            value={activeRoleFilter}
+            onChange={(e) =>
+              handleRoleFilterChange(e.target.value as RoleKey | 'all')
+            }
+            className="min-h-[32px] rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 focus:border-[#1E3A5F] focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          >
+            <option value="all">Tất cả 5 ghế chuyên trách</option>
+            {SEATS.map((s) => (
+              <option key={s.roleKey} value={s.roleKey}>
+                Ghế: {s.name} ({s.roleKey})
+              </option>
+            ))}
+          </select>
+
+          {(searchQuery || activeRoleFilter !== 'all') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                handleRoleFilterChange('all');
+              }}
+              className="text-xs font-medium text-[#1E3A5F] hover:underline dark:text-sky-400"
+            >
+              Đặt lại bộ lọc ({filteredJobs.length}/{jobs.length})
+            </button>
+          )}
+        </div>
+
+        {/* View Mode Switcher: List View vs 6-Column Kanban View */}
+        <div
+          role="group"
+          aria-label="Chuyển đổi chế độ xem Danh sách hoặc Kanban 6 cột"
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100/80 p-0.5 dark:border-slate-700 dark:bg-slate-800"
+        >
+          <button
+            type="button"
+            data-testid="btn-view-list"
+            onClick={() => setViewMode('list')}
+            className={`inline-flex min-h-[28px] items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              viewMode === 'list'
+                ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-900 dark:text-slate-100'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+            }`}
+          >
+            <LayoutList className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Danh sách chi tiết</span>
+          </button>
+          <button
+            type="button"
+            data-testid="btn-view-kanban"
+            onClick={() => setViewMode('kanban')}
+            className={`inline-flex min-h-[28px] items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              viewMode === 'kanban'
+                ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-900 dark:text-slate-100'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+            }`}
+          >
+            <Columns3 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Bảng Kanban 6 cột</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Grouped Job Rows (List View) or 6-Column Kanban View */}
+      {viewMode === 'kanban' ? (
+        <div
+          data-testid="dispatch-kanban-view"
+          className="grid grid-cols-1 divide-y divide-slate-200 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 xl:divide-x xl:divide-y-0 dark:divide-slate-800"
+        >
+          {GROUP_ORDER.map((group) => {
+            const items = grouped[group.status];
+            return (
+              <div
+                key={group.status}
+                data-testid={`kanban-col-${group.status}`}
+                className="flex flex-col bg-slate-50/20 dark:bg-slate-950/20"
+              >
+                <div
+                  className={`flex items-center justify-between border-b border-slate-200 px-3 py-2 text-xs dark:border-slate-800 ${group.headerAccent}`}
+                >
+                  <span className="font-semibold truncate">{group.title}</span>
+                  <span className="font-mono font-bold tabular-nums">
+                    {items.length}
+                  </span>
+                </div>
+                <div className="flex-1 space-y-2 p-2.5">
+                  {items.length === 0 ? (
+                    <p className="py-4 text-center text-[11px] text-slate-400 dark:text-slate-500">
+                      Trống
+                    </p>
+                  ) : (
+                    items.map((job) => {
+                      const seat = SEAT_BY_KEY[job.roleKey];
+                      const percent = calculateProgressPercent(job);
+                      const bumpable = canBumpJobProgress(job);
+                      const selfChecks = getJobSelfChecks(job);
+                      const passedCount = ALL_POLICY_RULE_CODES.filter(
+                        (c) => selfChecks[c]
+                      ).length;
+
+                      return (
+                        <div
+                          key={job.id}
+                          data-testid={`kanban-card-${job.id}`}
+                          className="space-y-2 rounded-lg border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                        >
+                          <div className="flex items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span className="font-semibold text-slate-800 dark:text-slate-200">
+                              {seat?.shortTitle ?? job.roleKey}
+                            </span>
+                            <span className="font-mono tabular-nums">
+                              QA {passedCount}/4
+                            </span>
+                          </div>
+                          <div className="font-semibold leading-snug text-slate-900 dark:text-slate-100">
+                            {job.title}
+                          </div>
+                          {percent !== null && (
+                            <div className="space-y-1">
+                              <div className="flex justify-between font-mono text-[10px] text-slate-500 tabular-nums">
+                                <span>Tiến độ</span>
+                                <span>
+                                  {job.progressDone}/{job.progressTotal} ({percent}%)
+                                </span>
+                              </div>
+                              <div className="h-1 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                                <div
+                                  className="h-full bg-emerald-600 dark:bg-emerald-500"
+                                  style={{ width: `${percent}%` }}
+                                />
+                              </div>
+                            </div>
+                          )}
+                          <div className="flex min-w-0 items-center justify-between gap-1 pt-1">
+                            <select
+                              aria-label={`Đổi trạng thái nhanh cho ${job.title}`}
+                              value={job.status}
+                              onChange={(e) =>
+                                onUpdateJobStatus(
+                                  job.id,
+                                  e.target.value as JobStatus
+                                )
+                              }
+                              className="min-h-[26px] min-w-0 flex-1 truncate rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                            >
+                              {ALL_JOB_STATUSES.map((st) => (
+                                <option key={st} value={st}>
+                                  {JOB_STATUS_META[st].label}
+                                </option>
+                              ))}
+                            </select>
+                            {bumpable && (
+                              <button
+                                type="button"
+                                onClick={() => onBumpJobProgress(job.id)}
+                                className="inline-flex min-h-[26px] shrink-0 items-center rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                              >
+                                +1
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+      <div
+        data-testid="dispatch-list-view"
+        className="divide-y divide-slate-200 dark:divide-slate-800"
+      >
         {visibleGroups.map((group) => {
           const items = grouped[group.status];
 
@@ -435,59 +696,106 @@ export function DispatchBoard({
                                 </button>
                               )}
 
-                              {/* Interactive QA Self-Verification Checklist Toggle Button */}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExpandedQaChecklistJobId(
-                                    isQaChecklistOpen ? null : job.id
-                                  )
-                                }
-                                aria-expanded={isQaChecklistOpen}
-                                data-testid={`btn-qa-checklist-${job.id}`}
-                                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-semibold transition-colors ${
-                                  hasViolations
-                                    ? 'border-red-300 bg-red-50 text-red-800 hover:bg-red-100 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300'
-                                    : 'border-emerald-300 bg-emerald-50/80 text-emerald-800 hover:bg-emerald-100/80 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
-                                }`}
-                              >
-                                <ClipboardCheck
-                                  className="h-3 w-3"
-                                  aria-hidden="true"
-                                />
-                                <span>
-                                  Checklist tự kiểm QA ({passedRuleCount}/4 luật)
-                                </span>
-                              </button>
+                              {/* Unified Interactive QA Status Badge with SVG Progress Ring & Expand Icon */}
+                              {(() => {
+                                const totalRules = ALL_POLICY_RULE_CODES.length;
+                                const ringRadius = 6;
+                                const ringCircumference =
+                                  2 * Math.PI * ringRadius;
+                                const completionRatio =
+                                  totalRules > 0
+                                    ? passedRuleCount / totalRules
+                                    : 1;
+                                const strokeDashoffset =
+                                  ringCircumference * (1 - completionRatio);
 
-                              {hasViolations ? (
-                                <span
-                                  data-testid={`job-qa-badge-${job.id}`}
-                                  className="inline-flex items-center gap-1 rounded border border-red-300 bg-red-50 px-2 py-0.5 font-medium text-red-800 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300"
-                                >
-                                  <ShieldAlert
-                                    className="h-3 w-3"
-                                    aria-hidden="true"
-                                  />
-                                  <span>
-                                    Vi phạm QA:{' '}
-                                    {qaReport.violations
-                                      .map((v) => v.code)
-                                      .join(', ')}
-                                  </span>
-                                </span>
-                              ) : (
-                                <span
-                                  data-testid={`job-qa-badge-${job.id}`}
-                                  className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50/70 px-2 py-0.5 font-medium text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
-                                >
-                                  <ShieldCheck
-                                    className="h-3 w-3"
-                                    aria-hidden="true"
-                                  />
-                                  <span>QA Đạt ({qaReport.checkedBy})</span>
-                                </span>
-                              )}
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedQaChecklistJobId(
+                                        isQaChecklistOpen ? null : job.id
+                                      )
+                                    }
+                                    aria-expanded={isQaChecklistOpen}
+                                    aria-label={`Mở rộng checklist kiểm chứng QA cho "${job.title}" (${passedRuleCount}/${totalRules} đạt)`}
+                                    data-testid={`job-qa-badge-${job.id}`}
+                                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 font-semibold transition-colors ${
+                                      hasViolations
+                                        ? 'border-red-300 bg-red-50 text-red-800 hover:bg-red-100 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300'
+                                        : 'border-emerald-300 bg-emerald-50/80 text-emerald-800 hover:bg-emerald-100/80 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                    }`}
+                                    title="Bấm để mở rộng / thu gọn checklist tự kiểm QA theo thời gian thực (TTS model, Voice fix, Music presence...)"
+                                  >
+                                    {/* Visual SVG Progress Ring */}
+                                    <svg
+                                      viewBox="0 0 16 16"
+                                      aria-hidden="true"
+                                      data-testid={`qa-progress-ring-${job.id}`}
+                                      className="h-4 w-4 -rotate-90 shrink-0"
+                                    >
+                                      <circle
+                                        cx="8"
+                                        cy="8"
+                                        r={ringRadius}
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="2.2"
+                                        className="opacity-20"
+                                      />
+                                      <circle
+                                        cx="8"
+                                        cy="8"
+                                        r={ringRadius}
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="2.2"
+                                        strokeLinecap="round"
+                                        strokeDasharray={ringCircumference}
+                                        strokeDashoffset={strokeDashoffset}
+                                        className="transition-all duration-300"
+                                      />
+                                    </svg>
+
+                                    {hasViolations ? (
+                                      <ShieldAlert
+                                        className="h-3 w-3 shrink-0"
+                                        aria-hidden="true"
+                                      />
+                                    ) : (
+                                      <ShieldCheck
+                                        className="h-3 w-3 shrink-0"
+                                        aria-hidden="true"
+                                      />
+                                    )}
+
+                                    <span>
+                                      {hasViolations
+                                        ? `Vi phạm QA: ${qaReport.violations
+                                            .map((v) => v.code)
+                                            .join(', ')} (${passedRuleCount}/${totalRules})`
+                                        : `QA Đạt (${qaReport.checkedBy} · ${passedRuleCount}/${totalRules})`}
+                                    </span>
+
+                                    <span
+                                      data-testid={`btn-qa-checklist-${job.id}`}
+                                      className="ml-0.5 inline-flex items-center rounded bg-black/5 p-0.5 dark:bg-white/10"
+                                    >
+                                      {isQaChecklistOpen ? (
+                                        <ChevronUp
+                                          className="h-3 w-3"
+                                          aria-hidden="true"
+                                        />
+                                      ) : (
+                                        <ChevronDown
+                                          className="h-3 w-3"
+                                          aria-hidden="true"
+                                        />
+                                      )}
+                                    </span>
+                                  </button>
+                                );
+                              })()}
                             </div>
 
                             {(percent !== null ||
@@ -708,6 +1016,7 @@ export function DispatchBoard({
                             <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
                               {ALL_POLICY_RULE_CODES.map((code) => {
                                 const ruleDef = POLICY_RULE_DEFINITIONS[code];
+                                const shortLabel = QA_RULE_SHORT_LABELS[code];
                                 const isChecked = selfChecks[code];
                                 return (
                                   <label
@@ -723,7 +1032,7 @@ export function DispatchBoard({
                                       type="checkbox"
                                       checked={isChecked}
                                       disabled={isBusy}
-                                      aria-label={`Tự kiểm ${ruleDef.code}: ${ruleDef.title}`}
+                                      aria-label={`Tự kiểm ${shortLabel.categoryLabel} (${ruleDef.code}): ${ruleDef.title}`}
                                       data-testid={`qa-checkbox-${job.id}-${code}`}
                                       onChange={(e) =>
                                         void handleToggleRuleCheck(
@@ -734,11 +1043,23 @@ export function DispatchBoard({
                                       }
                                       className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#1E3A5F] focus:ring-[#1E3A5F]"
                                     />
-                                    <div className="min-w-0 flex-1 space-y-0.5">
+                                    <div className="min-w-0 flex-1 space-y-1">
                                       <div className="flex flex-wrap items-center justify-between gap-1">
-                                        <span className="font-semibold text-slate-900 dark:text-slate-100">
-                                          {ruleDef.title}
-                                        </span>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <span
+                                            data-testid={`qa-req-tag-${job.id}-${code}`}
+                                            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                                              isChecked
+                                                ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-300'
+                                                : 'bg-red-100 text-red-900 dark:bg-red-950/70 dark:text-red-300'
+                                            }`}
+                                          >
+                                            {shortLabel.categoryLabel}
+                                          </span>
+                                          <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                            {ruleDef.title}
+                                          </span>
+                                        </div>
                                         <code
                                           className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
                                             isChecked
@@ -746,7 +1067,7 @@ export function DispatchBoard({
                                               : 'bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-300'
                                           }`}
                                         >
-                                          {ruleDef.code}
+                                          {ruleDef.code} · {isChecked ? 'Đạt' : 'Chưa đạt'}
                                         </code>
                                       </div>
                                       <p className="text-[11px] leading-snug text-slate-500 dark:text-slate-400">
@@ -853,6 +1174,7 @@ export function DispatchBoard({
           );
         })}
       </div>
+      )}
     </section>
   );
 }

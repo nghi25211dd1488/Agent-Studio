@@ -1,28 +1,51 @@
-import { ChevronRight, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
+import { BookOpen, ChevronRight, ShieldCheck } from 'lucide-react';
 import {
   ACTION_MAPPINGS,
   STUDIO_HARD_RULES,
   STUDIO_WORKFLOW_STEPS,
 } from '../data/studioData';
+import { PopupModal } from './SlideDrawer';
 
 export function StudioFooter() {
+  const [isGuideOpen, setIsGuideOpen] = useState(false);
+
   return (
-    <footer
-      aria-label="Quy trình sản xuất, 4 luật cứng và bảng ánh xạ 12 hành động của Agent Studio v2"
-      className="mt-8 border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/80"
-    >
-      <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-        {/* Top 2-Col Block: Workflow 6 Steps + 4 Hard Studio Rules */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Quy trình 6 bước */}
-          <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 lg:col-span-5 dark:border-slate-800 dark:bg-slate-950/50">
-            <h2 className="text-xs font-bold tracking-wide text-slate-700 uppercase dark:text-slate-300">
-              Quy trình điều phối 6 bước (Backend v2)
-            </h2>
+    <>
+      <footer className="mt-10 border-t border-slate-200/80 bg-white/70 dark:border-slate-800/80 dark:bg-slate-950/70">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-slate-500 sm:px-6 lg:px-8 dark:text-slate-400">
+          <span>Agent Studio · 5 ghế AI chuyên trách</span>
+
+          <button
+            type="button"
+            onClick={() => setIsGuideOpen(true)}
+            data-testid="btn-open-studio-guide"
+            className="inline-flex items-center gap-1.5 font-medium text-slate-600 transition-colors hover:text-[#1E3A5F] dark:text-slate-300 dark:hover:text-sky-400"
+          >
+            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Quy trình 6 bước &amp; 4 Luật QA</span>
+          </button>
+        </div>
+      </footer>
+
+      <PopupModal
+        isOpen={isGuideOpen}
+        onClose={() => setIsGuideOpen(false)}
+        title="Quy trình sản xuất, 4 Luật QA & 12 Action"
+        subtitle="Tài liệu tra cứu nhanh chuẩn điều phối Agent Studio"
+        maxWidthClass="max-w-4xl"
+        testId="studio-guide-modal"
+      >
+        <div className="space-y-5">
+          {/* 6-step workflow */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+            <h3 className="text-xs font-bold tracking-wide text-slate-700 uppercase dark:text-slate-300">
+              Quy trình 6 bước
+            </h3>
             <ol className="mt-2.5 flex flex-wrap items-center gap-y-1.5 text-xs text-slate-700 dark:text-slate-300">
               {STUDIO_WORKFLOW_STEPS.map((step, idx) => (
                 <li key={step} className="inline-flex items-center">
-                  <span className="font-mono text-[11px] font-semibold text-slate-400 tabular-nums dark:text-slate-500">
+                  <span className="font-mono text-[11px] font-semibold text-slate-400">
                     {idx + 1}.
                   </span>
                   <span className="ml-1 font-medium text-slate-800 dark:text-slate-200">
@@ -30,30 +53,27 @@ export function StudioFooter() {
                   </span>
                   {idx < STUDIO_WORKFLOW_STEPS.length - 1 && (
                     <ChevronRight
-                      className="mx-1.5 h-3.5 w-3.5 text-slate-400 dark:text-slate-600"
+                      className="mx-1.5 h-3.5 w-3.5 text-slate-400"
                       aria-hidden="true"
                     />
                   )}
                 </li>
               ))}
             </ol>
-            <p className="mt-2.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-              Luồng máy trạng thái: queued → running → waiting_qa → waiting_user → done (rẽ nhánh paused_for_input khi có câu hỏi mở).
-            </p>
           </div>
 
-          {/* 4 Luật sản xuất cứng (validateStudioPolicy) */}
-          <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 lg:col-span-7 dark:border-slate-800 dark:bg-slate-950/50">
+          {/* 4 Hard Rules */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
             <div className="flex items-center gap-1.5">
               <ShieldCheck
-                className="h-3.5 w-3.5 text-[#1E3A5F] dark:text-sky-400"
+                className="h-4 w-4 text-[#1E3A5F] dark:text-sky-400"
                 aria-hidden="true"
               />
-              <h2 className="text-xs font-bold tracking-wide text-slate-700 uppercase dark:text-slate-300">
-                Cổng kiểm chứng 4 luật sản xuất cứng (validateStudioPolicy)
-              </h2>
+              <h3 className="text-xs font-bold tracking-wide text-slate-700 uppercase dark:text-slate-300">
+                4 Luật sản xuất cứng
+              </h3>
             </div>
-            <ul className="mt-2 grid grid-cols-1 gap-2 text-xs text-slate-700 sm:grid-cols-2 dark:text-slate-300">
+            <ul className="mt-2.5 grid grid-cols-1 gap-2.5 text-xs text-slate-700 sm:grid-cols-2 dark:text-slate-300">
               {STUDIO_HARD_RULES.map((rule) => (
                 <li key={rule.code} className="flex flex-col gap-0.5">
                   <code className="font-mono text-[11px] font-bold text-[#1E3A5F] dark:text-sky-400">
@@ -64,77 +84,43 @@ export function StudioFooter() {
               ))}
             </ul>
           </div>
-        </div>
 
-        {/* Bảng ánh xạ 12 Action bàn giao (Mục 2.2) */}
-        <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950">
-            <h2 className="text-xs font-bold tracking-wide text-slate-700 uppercase dark:text-slate-300">
-              Bảng ánh xạ 12 hành động kỹ thuật (Hợp đồng Backend v2 — Mục 2.2)
-            </h2>
-            <span className="text-xs text-slate-500 dark:text-slate-400">
-              6 action gốc + 6 action điều phối v2
-            </span>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-xs dark:divide-slate-800">
-              <thead className="bg-slate-50/50 text-slate-500 dark:bg-slate-950/50 dark:text-slate-400">
-                <tr>
-                  <th scope="col" className="px-3.5 py-2 font-semibold">
-                    Action
-                  </th>
-                  <th scope="col" className="px-3.5 py-2 font-semibold">
-                    Nhóm
-                  </th>
-                  <th scope="col" className="px-3.5 py-2 font-semibold">
-                    Khu vực
-                  </th>
-                  <th scope="col" className="px-3.5 py-2 font-semibold">
-                    Nút / Sự kiện gọi
-                  </th>
-                  <th scope="col" className="px-3.5 py-2 font-semibold">
-                    Tham số
-                  </th>
-                  <th scope="col" className="px-3.5 py-2 font-semibold">
-                    Tác dụng
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 bg-white text-slate-700 dark:divide-slate-800 dark:bg-slate-900 dark:text-slate-300">
-                {ACTION_MAPPINGS.map((row) => (
-                  <tr key={row.action}>
-                    <td className="px-3.5 py-2 font-mono font-semibold text-[#1E3A5F] whitespace-nowrap dark:text-sky-400">
-                      {row.action}
-                    </td>
-                    <td className="px-3.5 py-2 font-mono text-[11px] uppercase whitespace-nowrap">
-                      <span
-                        className={`rounded px-1.5 py-0.5 font-semibold ${
-                          row.group === 'v2'
-                            ? 'bg-sky-50 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
-                            : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                        }`}
-                      >
-                        {row.group}
-                      </span>
-                    </td>
-                    <td className="px-3.5 py-2 whitespace-nowrap">{row.area}</td>
-                    <td className="px-3.5 py-2">{row.trigger}</td>
-                    <td className="px-3.5 py-2 font-mono text-slate-500 whitespace-nowrap dark:text-slate-400">
-                      {row.params}
-                    </td>
-                    <td className="px-3.5 py-2">{row.purpose}</td>
+          {/* 12 Action Reference Table */}
+          <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800">
+            <div className="border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-bold text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
+              Bảng ánh xạ 12 Action hệ thống
+            </div>
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-xs dark:divide-slate-800">
+                <thead className="bg-slate-50/60 text-slate-500 dark:bg-slate-950/60 dark:text-slate-400">
+                  <tr>
+                    <th className="px-3 py-2 font-semibold">Action</th>
+                    <th className="px-3 py-2 font-semibold">Nhóm</th>
+                    <th className="px-3 py-2 font-semibold">Tham số</th>
+                    <th className="px-3 py-2 font-semibold">Tác dụng</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-200 bg-white text-slate-700 dark:divide-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                  {ACTION_MAPPINGS.map((row) => (
+                    <tr key={row.action}>
+                      <td className="px-3 py-2 font-mono font-semibold text-[#1E3A5F] whitespace-nowrap dark:text-sky-400">
+                        {row.action}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-[11px] uppercase whitespace-nowrap">
+                        {row.group}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-slate-500 whitespace-nowrap dark:text-slate-400">
+                        {row.params}
+                      </td>
+                      <td className="px-3 py-2">{row.purpose}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
-
-        <div className="flex flex-col gap-1 border-t border-slate-200 pt-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:text-slate-400">
-          <span>Agent Studio · Nền tảng điều phối văn phòng sản xuất AI</span>
-          <span>Bản bàn giao UI v2 · 28/11/2026</span>
-        </div>
-      </div>
-    </footer>
+      </PopupModal>
+    </>
   );
 }

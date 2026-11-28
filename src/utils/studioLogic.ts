@@ -1116,3 +1116,112 @@ export function findNextAutoPilotAction(
   return null;
 }
 
+export interface CompletedVideoEntry {
+  jobId: string;
+  title: string;
+  episodeNumber: number | null;
+  language: 'VI' | 'EN';
+  status: JobStatus;
+  stage: 'completed' | 'rendering';
+  roleKey: RoleKey;
+  driveUrl: string;
+  driveLabel: string;
+  hasVideoMaster: boolean;
+  audioPreviewUrl: string | null;
+  voiceMeta: string;
+  durationLabel: string;
+  scriptPreview: string | null;
+  scriptTitle: string | null;
+  qaPassed: boolean;
+  updatedAt: string;
+  artifactCount: number;
+}
+
+/**
+ * Extracts completed/published videos and Drive-linked episode productions from Studio jobs
+ * so the Boss can open Google Drive folders, copy links, and preview audio/scripts in 1 click.
+ */
+export function extractCompletedVideos(
+  jobs: readonly Job[]
+): CompletedVideoEntry[] {
+  const entries: CompletedVideoEntry[] = [];
+
+  for (const job of jobs) {
+    const artifacts = job.artifacts ?? [];
+    const driveArtifact = artifacts.find(
+      (a) => a.type === 'drive_link' || a.url.includes('drive.google.com')
+    );
+    const videoArtifact = artifacts.find((a) => a.type === 'video');
+    const audioArtifact = artifacts.find((a) => a.type === 'audio_preview');
+    const scriptArtifact = artifacts.find((a) => a.type === 'script');
+
+    // Only include episode productions or jobs with explicit video / Drive folder deliverables
+    const isMediaDeliverable =
+      Boolean(videoArtifact) ||
+      (job.episodeNumber !== undefined && Boolean(driveArtifact));
+
+    if (!isMediaDeliverable) continue;
+
+    const driveUrl =
+      driveArtifact?.url ??
+      videoArtifact?.url ??
+      'https://drive.google.com/drive/folders/agent-studio';
+
+    const stage: 'completed' | 'rendering' =
+      job.status === 'done' ? 'completed' : 'rendering';
+
+    const durationSec =
+      videoArtifact?.previewDurationSec ?? audioArtifact?.previewDurationSec;
+    const durationLabel = durationSec
+      ? durationSec >= 600
+        ? `${Math.round(durationSec / 60)} phút`
+        : `${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, '0')}`
+      : scriptArtifact?.characterCount
+        ? `~${estimateVoiceDurationMinutes(scriptArtifact.characterCount)} phút`
+        : 'Master Drive';
+
+    const voiceMeta =
+      videoArtifact?.voiceMeta ??
+      audioArtifact?.voiceMeta ??
+      (job.language === 'EN'
+        ? 'EN Narration · 1080p'
+        : 'Giọng Dũng Anda · eleven_v4');
+
+    entries.push({
+      jobId: job.id,
+      title: job.title,
+      episodeNumber: job.episodeNumber ?? null,
+      language: job.language ?? 'VI',
+      status: job.status,
+      stage,
+      roleKey: job.roleKey,
+      driveUrl,
+      driveLabel:
+        driveArtifact?.label ??
+        videoArtifact?.label ??
+        `Google Drive · Tập ${job.episodeNumber ?? ''}`,
+      hasVideoMaster: Boolean(videoArtifact) || job.roleKey === 'san-xuat',
+      audioPreviewUrl: audioArtifact?.url ?? null,
+      voiceMeta,
+      durationLabel,
+      scriptPreview:
+        scriptArtifact?.previewContent ??
+        videoArtifact?.previewContent ??
+        driveArtifact?.previewContent ??
+        null,
+      scriptTitle:
+        scriptArtifact?.previewChapterTitle ??
+        videoArtifact?.label ??
+        driveArtifact?.label ??
+        null,
+      qaPassed: (job.qaReport?.violations?.length ?? 0) === 0,
+      updatedAt: job.updatedAt,
+      artifactCount: artifacts.length,
+    });
+  }
+
+  return entries.sort((a, b) => {
+    if (a.stage !== b.stage) return a.stage === 'completed' ? -1 : 1;
+    return b.updatedAt.localeCompare(a.updatedAt);
+  });
+}

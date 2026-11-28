@@ -138,15 +138,12 @@ export function OfficeFloorPlan({
       {/* Standardized Module Header Bar + Integrated 3D Controls */}
       <div className="flex flex-col gap-3 border-b border-slate-200 bg-slate-50/70 px-4 py-3 sm:px-5 lg:flex-row lg:items-center lg:justify-between dark:border-slate-800 dark:bg-slate-900/60">
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="rounded-md bg-slate-200/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-            KHU B
-          </span>
-          <h2
+          <h1
             id="heading-khu-b"
             className="text-sm font-bold tracking-tight text-slate-900 sm:text-base dark:text-slate-50"
           >
-            Sơ đồ văn phòng 5 bàn &amp; Trạng thái sống (AgentPresence)
-          </h2>
+            Văn phòng 3D · 5 Ghế chuyên trách
+          </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

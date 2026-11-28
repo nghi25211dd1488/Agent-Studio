@@ -22,6 +22,7 @@ import {
   computeStudioStats,
   createDispatchRecord,
   estimateVoiceDurationMinutes,
+  extractCompletedVideos,
   filterJobsByCriteria,
   findNextAutoPilotAction,
   getDeskCompletedCount,
@@ -296,3 +297,22 @@ test('computePipelineAnalytics and findNextAutoPilotAction detect bottlenecks an
   assert.equal(nextStep.jobId, 'job-2');
 });
 
+test('extractCompletedVideos returns Drive-linked episodes sorted with completed first and excludes infra jobs', () => {
+  const videos = extractCompletedVideos(INITIAL_JOBS);
+  assert.equal(videos.length, 4);
+  // Completed videos appear before in-progress rendering episodes
+  assert.equal(videos[0].stage, 'completed');
+  assert.equal(videos[videos.length - 1].jobId, 'job-2');
+  assert.equal(videos[videos.length - 1].stage, 'rendering');
+
+  const ep1En = videos.find((v) => v.jobId === 'job-5');
+  assert.ok(ep1En);
+  assert.equal(ep1En.language, 'EN');
+  assert.equal(ep1En.hasVideoMaster, true);
+  assert.ok(ep1En.driveUrl.includes('drive.google.com'));
+
+  // Infra-only jobs (job-3 Neon billing, job-6 QA policy, job-7 CLI setup) are excluded
+  assert.equal(videos.some((v) => v.jobId === 'job-3'), false);
+  assert.equal(videos.some((v) => v.jobId === 'job-6'), false);
+  assert.equal(videos.some((v) => v.jobId === 'job-7'), false);
+});

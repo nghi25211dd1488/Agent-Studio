@@ -1,11 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertOctagon,
   ArrowRight,
   BookOpen,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   ExternalLink,
   FileText,
   HelpCircle,
@@ -26,6 +24,7 @@ import type {
   RoleKey,
 } from '../types/studio';
 import { formatShortDateVi, validateStudioPolicy } from '../utils/studioLogic';
+import { PopupModal, SlideDrawer } from './SlideDrawer';
 
 interface BossDeskProps {
   jobs: Job[];
@@ -72,43 +71,23 @@ const REVISION_QUICK_PRESETS: Record<RoleKey, string[]> = {
   neon: ['Chờ mở khóa billing project trước khi phân bổ tác vụ'],
 };
 
-function ApprovalCard({
+function ApprovalSummaryCard({
   approval,
   sourceJob,
-  onApproveAndHandoff,
-  onRequestRevision,
-  onTogglePolicyViolationPreview,
+  onQuickApprove,
+  onOpenInspect,
+  onOpenRevision,
 }: {
   approval: ApprovalRequest;
   sourceJob: Job | null;
-  onApproveAndHandoff: BossDeskProps['onApproveAndHandoff'];
-  onRequestRevision: BossDeskProps['onRequestRevision'];
-  onTogglePolicyViolationPreview: BossDeskProps['onTogglePolicyViolationPreview'];
+  onQuickApprove: (approval: ApprovalRequest) => Promise<void>;
+  onOpenInspect: (approval: ApprovalRequest) => void;
+  onOpenRevision: (approval: ApprovalRequest) => void;
 }) {
-  const [targetRoleKey, setTargetRoleKey] = useState<RoleKey>(
-    approval.suggestedNextRoleKey
-  );
-  const [overrideBrief, setOverrideBrief] = useState<string>(
-    approval.suggestedNextBrief
-  );
-  const [autoStart, setAutoStart] = useState<boolean>(true);
-  const [showRevisionBox, setShowRevisionBox] = useState<boolean>(false);
-  const [revisionFeedback, setRevisionFeedback] = useState<string>('');
-  const [expandedArtifactId, setExpandedArtifactId] = useState<string | null>(
-    () => {
-      // Automatically open the first artifact with previewContent so the Boss can read/listen right away
-      const jobArts = sourceJob?.artifacts ?? [];
-      const firstPreview = jobArts.find(
-        (a) => approval.artifactIds.includes(a.id) && Boolean(a.previewContent)
-      );
-      return firstPreview?.id ?? null;
-    }
-  );
-  const [submitting, setSubmitting] = useState<boolean>(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const fromSeat = SEAT_BY_KEY[approval.fromRoleKey];
-  const targetSeat = SEAT_BY_KEY[targetRoleKey];
+  const targetSeat = SEAT_BY_KEY[approval.suggestedNextRoleKey];
   const allJobArtifacts = sourceJob?.artifacts ?? [];
   const matchedArtifacts = allJobArtifacts.filter((art) =>
     approval.artifactIds.includes(art.id)
@@ -116,76 +95,19 @@ function ApprovalCard({
   const artifacts =
     matchedArtifacts.length > 0 ? matchedArtifacts : allJobArtifacts;
 
-  // Combine sourceJob.qaReport.violations + live policy gate check on targetRoleKey & overrideBrief
   const liveViolations = validateStudioPolicy({
     sourceJob,
-    targetRoleKey,
-    brief: overrideBrief,
+    targetRoleKey: approval.suggestedNextRoleKey,
+    brief: approval.suggestedNextBrief,
   });
   const hasViolation = liveViolations.length > 0;
-  const hasJobViolation = (sourceJob?.qaReport.violations.length ?? 0) > 0;
-  const revisionPresets =
-    REVISION_QUICK_PRESETS[approval.fromRoleKey] ??
-    REVISION_QUICK_PRESETS['bien-kich'];
+  const hasAudio = artifacts.some((a) => a.type === 'audio_preview');
 
-  const handleSelectRelayTarget = (nextRole: RoleKey) => {
-    setTargetRoleKey(nextRole);
-    const epNum = sourceJob?.episodeNumber ?? 2;
-    const lang = sourceJob?.language ?? 'VI';
-    if (nextRole === 'san-xuat') {
-      setOverrideBrief(
-        `Tập ${epNum} ${lang} — Tiếp quản từ ${approval.fromRoleKey} ("${approval.title}"): đọc giọng Dũng Anda (eleven_v4) + nhạc nền ngay từ đầu + dựng video → Drive`
-      );
-    } else if (nextRole === 'kiem-chung') {
-      setOverrideBrief(
-        `Tập ${epNum} ${lang} — Nghiệm thu cổng chất lượng Muse QA (4 luật cứng) & kiểm tra bản xuất Drive cho "${approval.title}"`
-      );
-    } else if (nextRole === 'bien-kich') {
-      setOverrideBrief(
-        `Tập ${epNum} ${lang} — Viết/chỉnh sửa kịch bản chi tiết từ hồ sơ "${approval.title}"`
-      );
-    }
-  };
-
-  const handleApprove = async () => {
+  const handleOneTapApprove = async () => {
     if (hasViolation) return;
-    setErrorMsg(null);
     setSubmitting(true);
     try {
-      await onApproveAndHandoff({
-        approvalId: approval.id,
-        targetRoleKey,
-        overrideBrief,
-        autoStart,
-      });
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Không thể duyệt bàn giao.'
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleRevision = async () => {
-    const trimmed = revisionFeedback.trim();
-    if (!trimmed) {
-      setErrorMsg('Vui lòng nhập phản hồi yêu cầu sửa trước khi gửi.');
-      return;
-    }
-    setErrorMsg(null);
-    setSubmitting(true);
-    try {
-      await onRequestRevision({
-        approvalId: approval.id,
-        feedback: trimmed,
-      });
-      setShowRevisionBox(false);
-      setRevisionFeedback('');
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Không thể gửi yêu cầu sửa.'
-      );
+      await onQuickApprove(approval);
     } finally {
       setSubmitting(false);
     }
@@ -194,422 +116,124 @@ function ApprovalCard({
   return (
     <article
       data-testid={`approval-card-${approval.id}`}
-      className="flex flex-col justify-between rounded-xl border border-amber-300/90 bg-amber-50/30 p-4 sm:p-5 dark:border-amber-700/70 dark:bg-amber-950/15"
+      className="flex h-full flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-2xs transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700"
     >
-      <div className="space-y-3.5">
-        {/* Top Metadata & Visual Relay Pipeline Badge (Agent A -> Boss -> Agent B) */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-100/80 px-2 py-0.5 font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-900/50 dark:text-amber-200">
-              Thẻ chờ duyệt
+      <div className="space-y-3">
+        {/* Clean Single-Line Meta Row */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-300">
+            <span className="h-2 w-2 rounded-full bg-amber-500" />
+            <span className="text-slate-900 dark:text-slate-100">
+              {fromSeat?.shortTitle ?? approval.fromRoleKey}
             </span>
-            <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 font-semibold text-slate-800 shadow-2xs dark:bg-slate-900 dark:text-slate-100">
-              <span>{fromSeat?.name ?? approval.fromRoleKey}</span>
-              <ArrowRight className="h-3 w-3 text-amber-600" aria-hidden="true" />
-              <span className="text-[#1E3A5F] dark:text-sky-400">
-                {targetSeat?.name ?? targetRoleKey}
-              </span>
+            <ArrowRight className="h-3 w-3 text-slate-400" aria-hidden="true" />
+            <span className="font-semibold text-[#1E3A5F] dark:text-sky-400">
+              {targetSeat?.shortTitle ?? approval.suggestedNextRoleKey}
             </span>
-            <span className="text-slate-400 tabular-nums dark:text-slate-500">
+            <span className="text-slate-400 tabular-nums">
               · {formatShortDateVi(approval.createdAt)}
             </span>
           </div>
 
-          {sourceJob && (
-            <button
-              type="button"
-              onClick={() =>
-                void onTogglePolicyViolationPreview(
-                  sourceJob.id,
-                  hasJobViolation
-                    ? []
-                    : [
-                        {
-                          code: 'RULE_EP2_BGM',
-                          message:
-                            'Tập 2 VI chưa đính kèm track nhạc nền ambient từ đầu (vi phạm luật cứng từ tập 2+).',
-                        },
-                      ]
-                )
-              }
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                hasViolation
-                  ? 'border-red-300 bg-red-100 text-red-800 hover:bg-red-200/70 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300'
-                  : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
-              }`}
-              title="Bấm để kiểm thử trạng thái cổng QA chặn duyệt khi vi phạm luật cứng"
-            >
-              {hasViolation ? (
-                <>
-                  <ShieldAlert className="h-3 w-3" aria-hidden="true" />
-                  <span>Đang vi phạm QA (Bấm để khôi phục Đạt QA)</span>
-                </>
-              ) : (
-                <>
-                  <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                  <span>QA Đạt 4/4 luật · Thử kịch bản vi phạm</span>
-                </>
-              )}
-            </button>
-          )}
+          <span
+            className={`inline-flex items-center gap-1 text-xs font-semibold ${
+              hasViolation
+                ? 'text-red-700 dark:text-red-400'
+                : 'text-emerald-700 dark:text-emerald-400'
+            }`}
+          >
+            {hasViolation ? (
+              <>
+                <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Vi phạm QA</span>
+              </>
+            ) : (
+              <>
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Đạt 4/4 QA</span>
+              </>
+            )}
+          </span>
         </div>
 
+        {/* Title & Concise 2-Line Summary */}
         <div>
-          <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">
+          <h3 className="text-base font-bold leading-snug text-slate-900 dark:text-slate-50">
             {approval.title}
           </h3>
-          <p className="mt-1 text-xs leading-relaxed text-slate-600 sm:text-sm dark:text-slate-300">
+          <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-600 sm:text-sm dark:text-slate-300">
             {approval.summary}
           </p>
         </div>
 
-        {/* Policy Violation Red Banner (Section 2.5 & Section 4) */}
+        {/* Policy Violation Red Alert (Only shown when violated) */}
         {hasViolation && (
           <div
             role="alert"
             data-testid={`policy-violation-banner-${approval.id}`}
-            className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs text-red-900 dark:border-red-800 dark:bg-red-950/60 dark:text-red-200"
+            className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900 dark:border-red-900/70 dark:bg-red-950/50 dark:text-red-200"
           >
-            <div className="flex items-start gap-2">
-              <AlertOctagon
-                className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400"
-                aria-hidden="true"
-              />
-              <div className="space-y-1">
-                <p className="font-bold">
-                  POLICY_VIOLATION — Cổng kiểm chứng Muse QA đã khóa nút duyệt
-                </p>
-                <ul className="list-disc space-y-0.5 pl-4">
-                  {liveViolations.map((v) => (
-                    <li key={v.code}>
-                      <code className="font-mono font-bold">{v.code}</code>:{' '}
-                      {v.message}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+            <AlertOctagon className="mt-0.5 h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <p className="font-semibold">Cổng QA tạm khóa duyệt</p>
+              <p className="opacity-90">
+                {liveViolations.map((v) => v.code).join(', ')} — mở ngăn xem chi
+                tiết để kiểm tra.
+              </p>
             </div>
           </div>
         )}
 
-        {/* Khu hiện vật: Xem kịch bản & Nghe thử trực tiếp trước khi phê duyệt */}
-        <div className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Xem &amp; Nghe thử hiện vật trước khi phê duyệt ({artifacts.length})
-            </p>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              Bấm “Xem nội dung” để đọc bản thảo hoặc bấm Play để nghe giọng đọc
+        {/* Quiet Artifact Summary Line */}
+        {artifacts.length > 0 && (
+          <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+            <span className="inline-flex items-center gap-1">
+              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{artifacts.length} hiện vật đính kèm</span>
             </span>
-          </div>
-
-          <div className="mt-2.5 space-y-2.5">
-            {artifacts.map((art) => {
-              const isExpanded = expandedArtifactId === art.id;
-              return (
-                <div
-                  key={art.id}
-                  className="overflow-hidden rounded-lg border border-slate-200/90 bg-slate-50/80 text-xs dark:border-slate-800 dark:bg-slate-950/60"
-                >
-                  <div className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex items-center gap-2 min-w-0">
-                      {art.type === 'audio_preview' ? (
-                        <Volume2
-                          className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <FileText
-                          className="h-4 w-4 shrink-0 text-[#1E3A5F] dark:text-sky-400"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="truncate font-semibold text-slate-800 dark:text-slate-200">
-                        {art.label}
-                      </span>
-                      <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 shrink-0 dark:bg-slate-800 dark:text-slate-300">
-                        v{art.version}
-                      </span>
-                      {art.characterCount && (
-                        <span className="hidden rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] text-blue-800 sm:inline dark:bg-blue-950/60 dark:text-blue-300">
-                          {art.characterCount.toLocaleString('vi-VN')} ký tự
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {art.type === 'audio_preview' && (
-                        <audio
-                          controls
-                          preload="metadata"
-                          src={art.url}
-                          aria-label={`Nghe thử ${art.label}`}
-                          className="h-8 w-full max-w-[220px] shrink-0"
-                        />
-                      )}
-
-                      {art.previewContent && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedArtifactId(isExpanded ? null : art.id)
-                          }
-                          aria-expanded={isExpanded}
-                          data-testid={`btn-preview-artifact-${art.id}`}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-                        >
-                          <BookOpen className="h-3 w-3" aria-hidden="true" />
-                          <span>
-                            {isExpanded ? 'Thu gọn bản xem' : 'Xem nội dung'}
-                          </span>
-                          {isExpanded ? (
-                            <ChevronUp className="h-3 w-3" aria-hidden="true" />
-                          ) : (
-                            <ChevronDown className="h-3 w-3" aria-hidden="true" />
-                          )}
-                        </button>
-                      )}
-
-                      {art.type !== 'audio_preview' && (
-                        <a
-                          href={art.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 font-medium text-[#1E3A5F] hover:underline shrink-0 dark:text-sky-400"
-                        >
-                          <span>Mở Drive</span>
-                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                        </a>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Voice / Audio metadata bar */}
-                  {art.voiceMeta && (
-                    <div className="border-t border-slate-200/70 bg-emerald-50/50 px-3 py-1.5 font-mono text-[11px] text-emerald-900 dark:border-slate-800 dark:bg-emerald-950/25 dark:text-emerald-300">
-                      {art.voiceMeta}
-                    </div>
-                  )}
-
-                  {/* Inline Script / Research / QA Document Reader */}
-                  {isExpanded && art.previewContent && (
-                    <div
-                      data-testid={`artifact-reader-${art.id}`}
-                      className="border-t border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900"
-                    >
-                      {art.previewChapterTitle && (
-                        <div className="mb-2 flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5 dark:border-slate-800">
-                          <span className="font-semibold text-slate-900 dark:text-slate-100">
-                            {art.previewChapterTitle}
-                          </span>
-                          <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-950/60 dark:text-amber-300">
-                            Bản xem trước trực tiếp tại Bàn Chủ Studio
-                          </span>
-                        </div>
-                      )}
-                      <pre className="max-h-48 overflow-y-auto font-sans text-xs leading-relaxed whitespace-pre-wrap text-slate-700 dark:text-slate-300">
-                        {art.previewContent}
-                      </pre>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Điều phối chuyển tiếp: Agent A làm xong -> Giao cho Agent B tiếp quản */}
-        <div className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <label
-              htmlFor={`target-role-${approval.id}`}
-              className="text-xs font-semibold text-slate-700 dark:text-slate-300"
-            >
-              Chuyển giao cho Agent kế tiếp tiếp quản (Agent A → Agent B):
-            </label>
-            <select
-              id={`target-role-${approval.id}`}
-              value={targetRoleKey}
-              onChange={(e) =>
-                handleSelectRelayTarget(e.target.value as RoleKey)
-              }
-              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-[#1E3A5F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            >
-              {SEATS.map((seat) => (
-                <option key={seat.roleKey} value={seat.roleKey}>
-                  {seat.name} ({seat.roleKey})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* 1-Tap Quick Relay Presets */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Chọn nhanh luồng tiếp quản:
-            </span>
-            {(
-              [
-                {
-                  role: 'san-xuat' as RoleKey,
-                  label: '→ Sản xuất Anda (Thu giọng + Dựng video)',
-                },
-                {
-                  role: 'kiem-chung' as RoleKey,
-                  label: '→ Kiểm chứng Muse QA (Nghiệm thu 4 luật)',
-                },
-                {
-                  role: 'bien-kich' as RoleKey,
-                  label: '→ Biên kịch Sol (Viết/chỉnh kịch bản)',
-                },
-              ] as const
-            ).map((preset) => (
-              <button
-                key={preset.role}
-                type="button"
-                onClick={() => handleSelectRelayTarget(preset.role)}
-                className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                  targetRoleKey === preset.role
-                    ? 'border-[#1E3A5F] bg-[#1E3A5F] text-white dark:border-sky-500 dark:bg-sky-600'
-                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                }`}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-
-          <div>
-            <label
-              htmlFor={`override-brief-${approval.id}`}
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400"
-            >
-              Nội dung brief bàn giao cho Agent tiếp quản (chủ studio có thể sửa trước khi duyệt —{' '}
-              <code className="font-mono">overrideBrief</code>):
-            </label>
-            <textarea
-              id={`override-brief-${approval.id}`}
-              rows={2}
-              value={overrideBrief}
-              onChange={(e) => setOverrideBrief(e.target.value)}
-              className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#1E3A5F] focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            />
-          </div>
-
-          <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-            <input
-              type="checkbox"
-              checked={autoStart}
-              onChange={(e) => setAutoStart(e.target.checked)}
-              className="h-3.5 w-3.5 rounded border-slate-300 text-[#1E3A5F]"
-            />
-            <span>
-              Chạy ngay sau khi duyệt (<code className="font-mono">autoStart: true</code> → vào thẳng{' '}
-              <code className="font-mono">running</code>; tắt → vào{' '}
-              <code className="font-mono">queued</code>)
-            </span>
-          </label>
-        </div>
-
-        {errorMsg && (
-          <p
-            role="alert"
-            className="text-xs font-medium text-red-600 dark:text-red-400"
-          >
-            {errorMsg}
-          </p>
-        )}
-
-        {/* Ô nhập phản hồi + Gợi ý góp ý nhanh khi bấm Yêu cầu sửa */}
-        {showRevisionBox && (
-          <div className="space-y-2.5 rounded-lg border border-amber-300 bg-amber-50/70 p-3 dark:border-amber-700 dark:bg-amber-950/40">
-            <div className="flex flex-wrap items-center justify-between gap-1">
-              <label
-                htmlFor={`revision-input-${approval.id}`}
-                className="block text-xs font-semibold text-amber-950 dark:text-amber-200"
-              >
-                Góp ý &amp; yêu cầu chỉnh sửa (trả về ghế {fromSeat?.name ?? approval.fromRoleKey}):
-              </label>
-              <span className="text-[11px] text-amber-800 dark:text-amber-300">
-                Bấm mẫu gợi ý dưới đây hoặc gõ trực tiếp
+            {hasAudio && (
+              <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Có bản nghe thử</span>
               </span>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {revisionPresets.map((chip) => (
-                <button
-                  key={chip}
-                  type="button"
-                  onClick={() =>
-                    setRevisionFeedback((prev) =>
-                      prev.trim() ? `${prev.trim()}; ${chip}` : chip
-                    )
-                  }
-                  className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2 py-1 text-left text-[11px] font-medium text-amber-950 transition-colors hover:bg-amber-100/70 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200"
-                >
-                  <Sparkles className="h-3 w-3 shrink-0 text-amber-600" aria-hidden="true" />
-                  <span>+ {chip}</span>
-                </button>
-              ))}
-            </div>
-
-            <textarea
-              id={`revision-input-${approval.id}`}
-              rows={2}
-              value={revisionFeedback}
-              onChange={(e) => setRevisionFeedback(e.target.value)}
-              placeholder="Nhập điểm cần biên kịch/sản xuất chỉnh sửa lại..."
-              className="block w-full rounded-md border border-amber-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none dark:border-amber-700 dark:bg-slate-950 dark:text-slate-100"
-            />
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={submitting}
-                data-action="requestRevision"
-                onClick={() => void handleRevision()}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
-              >
-                <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Xác nhận gửi Yêu cầu sửa</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowRevisionBox(false)}
-                className="text-xs text-slate-600 hover:underline dark:text-slate-400"
-              >
-                Hủy
-              </button>
-            </div>
+            )}
           </div>
         )}
       </div>
 
-      {/* 2 Nút lớn của Chủ Studio: Duyệt & Chuyển đội thi công | Yêu cầu sửa */}
-      <div className="mt-4 flex flex-col gap-2.5 border-t border-amber-200/80 pt-3.5 sm:flex-row sm:items-center dark:border-amber-800/50">
+      {/* Crisp 3-Action Bar */}
+      <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
         <button
           type="button"
           disabled={hasViolation || submitting}
           data-action="approveAndHandoff"
           data-testid={`btn-approve-${approval.id}`}
-          title="Action: approveAndHandoff"
-          onClick={() => void handleApprove()}
-          className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-lg bg-[#1E3A5F] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#162d4b] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 sm:text-sm dark:bg-sky-600 dark:hover:bg-sky-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
+          onClick={() => void handleOneTapApprove()}
+          className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#162d4b] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 sm:text-sm dark:bg-sky-600 dark:hover:bg-sky-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
         >
-          <span>Duyệt &amp; Chuyển đội thi công</span>
+          <span>Duyệt &amp; Chuyển ngay</span>
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </button>
 
         <button
           type="button"
-          disabled={submitting}
+          onClick={() => onOpenInspect(approval)}
+          data-testid={`btn-inspect-approval-${approval.id}`}
+          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+        >
+          <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Xem &amp; Nghe thử</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenRevision(approval)}
           data-action="requestRevision"
           data-testid={`btn-revision-${approval.id}`}
-          title="Action: requestRevision"
-          onClick={() => setShowRevisionBox((prev) => !prev)}
-          className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border border-amber-400 bg-white px-4 py-2.5 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-50 sm:text-sm dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-950/40"
+          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 whitespace-nowrap transition-colors hover:border-amber-300 hover:bg-amber-50/70 hover:text-amber-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-amber-700 dark:hover:text-amber-200"
         >
-          <RotateCcw className="h-4 w-4" aria-hidden="true" />
-          <span>Yêu cầu sửa</span>
+          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Sửa</span>
         </button>
       </div>
     </article>
@@ -648,31 +272,22 @@ function QuestionCard({
   return (
     <article
       data-testid={`question-card-${question.id}`}
-      className="flex flex-col justify-between rounded-xl border border-orange-300/90 bg-orange-50/35 p-4 sm:p-5 dark:border-orange-800/70 dark:bg-orange-950/15"
+      className="flex flex-col justify-between rounded-xl border border-orange-200/90 bg-white p-5 shadow-2xs dark:border-orange-900/60 dark:bg-slate-900"
     >
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="inline-flex items-center gap-1 rounded-md border border-orange-300 bg-orange-100 px-2 py-0.5 font-semibold text-orange-950 dark:border-orange-700 dark:bg-orange-900/60 dark:text-orange-200">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-orange-700 dark:text-orange-400">
             <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Câu hỏi nóng</span>
+            <span>{askingSeat?.name ?? question.fromRoleKey} hỏi ý kiến</span>
           </span>
-          <span className="font-medium text-slate-700 dark:text-slate-200">
-            Ghế hỏi: {askingSeat?.name ?? question.fromRoleKey}
-          </span>
-          <span className="font-mono text-slate-400 dark:text-slate-500">
-            ({question.fromRoleKey})
-          </span>
-          <span className="text-slate-400 tabular-nums dark:text-slate-500">
-            · {formatShortDateVi(question.createdAt)}
+          <span className="text-slate-400 tabular-nums">
+            {formatShortDateVi(question.createdAt)}
           </span>
         </div>
 
         {relatedJob && (
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Việc liên quan:{' '}
-            <span className="text-slate-800 dark:text-slate-200">
-              {relatedJob.title}
-            </span>
+          <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+            {relatedJob.title}
           </p>
         )}
 
@@ -680,59 +295,51 @@ function QuestionCard({
           {question.question}
         </h3>
 
-        {/* Nút trả lời nhanh 1 chạm (quickOptions[]) */}
+        {/* Clean 1-Tap Quick Reply Options */}
         <div className="space-y-1.5 pt-1">
-          <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-            Trả lời nhanh 1 chạm (<code className="font-mono">quickOptions</code> →{' '}
-            <code className="font-mono">answerQuestion</code>):
-          </p>
-          <div className="flex flex-col gap-1.5">
-            {question.quickOptions.map((option) => (
-              <button
-                key={option}
-                type="button"
-                disabled={submitting}
-                data-action="answerQuestion"
-                title="Action: answerQuestion (1 chạm)"
-                onClick={() => void handleReply(option)}
-                className="flex min-h-[38px] items-center justify-between gap-2 rounded-lg border border-orange-200 bg-white px-3 py-2 text-left text-xs font-medium text-slate-800 transition-colors hover:border-orange-400 hover:bg-orange-50/60 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-orange-500 dark:hover:bg-orange-950/30"
-              >
-                <span>{option}</span>
-                <MessageSquareReply
-                  className="h-3.5 w-3.5 shrink-0 text-orange-600 dark:text-orange-400"
-                  aria-hidden="true"
-                />
-              </button>
-            ))}
-          </div>
+          {question.quickOptions.map((option) => (
+            <button
+              key={option}
+              type="button"
+              disabled={submitting}
+              data-action="answerQuestion"
+              onClick={() => void handleReply(option)}
+              className="flex min-h-[38px] w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-left text-xs font-medium text-slate-800 transition-colors hover:border-orange-300 hover:bg-orange-50/60 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-100 dark:hover:border-orange-500 dark:hover:bg-orange-950/30"
+            >
+              <span>{option}</span>
+              <MessageSquareReply
+                className="h-3.5 w-3.5 shrink-0 text-orange-600 dark:text-orange-400"
+                aria-hidden="true"
+              />
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Ô trả lời tự do */}
+      {/* Compact Custom Reply Input */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           void handleReply(freeReply);
         }}
-        className="mt-4 flex flex-col gap-2 border-t border-orange-200/80 pt-3.5 sm:flex-row dark:border-orange-800/50"
+        className="mt-4 flex items-center gap-2 border-t border-slate-100 pt-3.5 dark:border-slate-800"
       >
         <input
           type="text"
           value={freeReply}
           onChange={(e) => setFreeReply(e.target.value)}
-          placeholder="Hoặc nhập chỉ đạo tự do cho đội thi công..."
-          aria-label="Nhập câu trả lời tự do cho đội thi công"
-          className="min-h-[38px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-[#1E3A5F] focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+          placeholder="Hoặc nhập chỉ đạo khác..."
+          aria-label="Nhập câu trả lời tự do"
+          className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A5F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
         />
         <button
           type="submit"
           disabled={submitting || !freeReply.trim()}
           data-action="answerQuestion"
-          title="Action: answerQuestion"
-          className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-orange-700 px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-orange-800 disabled:opacity-45 dark:bg-orange-600 dark:hover:bg-orange-500"
+          className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-orange-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-orange-700 disabled:opacity-45"
         >
           <Send className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Chốt trả lời</span>
+          <span>Gửi</span>
         </button>
       </form>
     </article>
@@ -750,106 +357,545 @@ export function BossDesk({
 }: BossDeskProps) {
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
   const openQuestions = questions.filter((q) => q.status === 'open');
-  const resolvedApprovals = approvals.filter((a) => a.status !== 'pending');
-  const resolvedCount =
-    resolvedApprovals.length +
-    questions.filter((q) => q.status === 'answered').length;
+
+  // Drawer state for detailed Inspect / Preview & Custom Handoff
+  const [inspectingApprovalId, setInspectingApprovalId] = useState<
+    string | null
+  >(null);
+  const [drawerTargetRole, setDrawerTargetRole] = useState<RoleKey>('san-xuat');
+  const [drawerBrief, setDrawerBrief] = useState('');
+  const [drawerAutoStart, setDrawerAutoStart] = useState(true);
+  const [drawerSubmitting, setDrawerSubmitting] = useState(false);
+  const [drawerError, setDrawerError] = useState<string | null>(null);
+
+  // Modal state for Revision Feedback
+  const [revisingApprovalId, setRevisingApprovalId] = useState<string | null>(
+    null
+  );
+  const [revisionFeedback, setRevisionFeedback] = useState('');
+  const [revisionSubmitting, setRevisionSubmitting] = useState(false);
+  const [revisionError, setRevisionError] = useState<string | null>(null);
+
+  const inspectingApproval =
+    pendingApprovals.find((a) => a.id === inspectingApprovalId) ?? null;
+  const inspectingJob = inspectingApproval
+    ? jobs.find((j) => j.id === inspectingApproval.sourceJobId) ?? null
+    : null;
+
+  const revisingApproval =
+    pendingApprovals.find((a) => a.id === revisingApprovalId) ?? null;
+
+  useEffect(() => {
+    if (inspectingApproval) {
+      setDrawerTargetRole(inspectingApproval.suggestedNextRoleKey);
+      setDrawerBrief(inspectingApproval.suggestedNextBrief);
+      setDrawerAutoStart(true);
+      setDrawerError(null);
+    }
+  }, [inspectingApprovalId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleSelectRelayTarget = (nextRole: RoleKey) => {
+    if (!inspectingApproval) return;
+    setDrawerTargetRole(nextRole);
+    const epNum = inspectingJob?.episodeNumber ?? 2;
+    const lang = inspectingJob?.language ?? 'VI';
+    if (nextRole === 'san-xuat') {
+      setDrawerBrief(
+        `Tập ${epNum} ${lang} — Tiếp quản từ ${inspectingApproval.fromRoleKey} ("${inspectingApproval.title}"): đọc giọng Dũng Anda (eleven_v4) + nhạc nền ngay từ đầu + dựng video → Drive`
+      );
+    } else if (nextRole === 'kiem-chung') {
+      setDrawerBrief(
+        `Tập ${epNum} ${lang} — Nghiệm thu cổng chất lượng Muse QA (4 luật cứng) & kiểm tra bản xuất Drive cho "${inspectingApproval.title}"`
+      );
+    } else if (nextRole === 'bien-kich') {
+      setDrawerBrief(
+        `Tập ${epNum} ${lang} — Viết/chỉnh sửa kịch bản chi tiết từ hồ sơ "${inspectingApproval.title}"`
+      );
+    }
+  };
+
+  const drawerViolations = inspectingApproval
+    ? validateStudioPolicy({
+        sourceJob: inspectingJob,
+        targetRoleKey: drawerTargetRole,
+        brief: drawerBrief,
+      })
+    : [];
+  const drawerHasViolation = drawerViolations.length > 0;
+  const inspectingHasJobViolation =
+    (inspectingJob?.qaReport.violations.length ?? 0) > 0;
+
+  const drawerArtifacts = inspectingApproval
+    ? (() => {
+        const all = inspectingJob?.artifacts ?? [];
+        const matched = all.filter((a) =>
+          inspectingApproval.artifactIds.includes(a.id)
+        );
+        return matched.length > 0 ? matched : all;
+      })()
+    : [];
+
+  const handleDrawerApprove = async () => {
+    if (!inspectingApproval || drawerHasViolation) return;
+    setDrawerSubmitting(true);
+    setDrawerError(null);
+    try {
+      await onApproveAndHandoff({
+        approvalId: inspectingApproval.id,
+        targetRoleKey: drawerTargetRole,
+        overrideBrief: drawerBrief,
+        autoStart: drawerAutoStart,
+      });
+      setInspectingApprovalId(null);
+    } catch (err) {
+      setDrawerError(
+        err instanceof Error ? err.message : 'Không thể duyệt bàn giao.'
+      );
+    } finally {
+      setDrawerSubmitting(false);
+    }
+  };
+
+  const handleSubmitRevision = async () => {
+    if (!revisingApproval) return;
+    const trimmed = revisionFeedback.trim();
+    if (!trimmed) {
+      setRevisionError('Vui lòng nhập góp ý chỉnh sửa.');
+      return;
+    }
+    setRevisionSubmitting(true);
+    setRevisionError(null);
+    try {
+      await onRequestRevision({
+        approvalId: revisingApproval.id,
+        feedback: trimmed,
+      });
+      setRevisingApprovalId(null);
+      setRevisionFeedback('');
+    } catch (err) {
+      setRevisionError(
+        err instanceof Error ? err.message : 'Không thể gửi yêu cầu sửa.'
+      );
+    } finally {
+      setRevisionSubmitting(false);
+    }
+  };
+
+  const totalPending = pendingApprovals.length + openQuestions.length;
 
   return (
-    <section
-      id="khu-f"
-      aria-labelledby="heading-khu-f"
-      className="scroll-mt-20 overflow-hidden rounded-xl border-2 border-[#1E3A5F]/25 bg-white shadow-xs dark:border-sky-500/30 dark:bg-slate-900"
-    >
-      {/* Prominent Boss Desk Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/90 px-4 py-3 sm:px-5 dark:border-slate-800 dark:bg-slate-900/90">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="rounded-md bg-[#1E3A5F] px-2 py-0.5 font-mono text-[11px] font-bold text-white dark:bg-sky-600">
-            KHU F · TRỌNG TÂM
-          </span>
-          <h2
-            id="heading-khu-f"
-            className="text-sm font-bold tracking-tight text-slate-900 sm:text-base dark:text-slate-50"
-          >
-            Bàn Chủ Studio — Xem &amp; Nghe thử · Duyệt bàn giao 1 chạm &amp; Câu hỏi nóng
-          </h2>
-        </div>
-
-        <div className="flex items-center gap-2 text-xs font-medium tabular-nums">
-          <span className="rounded-md bg-amber-100 px-2 py-0.5 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300">
-            Chờ duyệt: <strong>{pendingApprovals.length}</strong>
-          </span>
-          <span className="rounded-md bg-orange-100 px-2 py-0.5 text-orange-900 dark:bg-orange-950/60 dark:text-orange-300">
-            Câu hỏi mở: <strong>{openQuestions.length}</strong>
-          </span>
-          {resolvedCount > 0 && (
-            <span className="hidden text-slate-500 sm:inline dark:text-slate-400">
-              · Đã xử lý: {resolvedCount}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Cards Grid */}
-      {pendingApprovals.length === 0 && openQuestions.length === 0 ? (
-        <div className="flex flex-col gap-3 px-5 py-6 text-xs text-slate-600 sm:flex-row sm:items-center sm:justify-between sm:text-sm dark:text-slate-300">
+    <>
+      <section
+        id="khu-f"
+        aria-labelledby="heading-khu-f"
+        className="space-y-3"
+      >
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div className="flex items-center gap-2.5">
+            <h1
+              id="heading-khu-f"
+              className="text-base font-bold tracking-tight text-slate-900 sm:text-lg dark:text-slate-50"
+            >
+              Cần Chủ Studio quyết định
+            </h1>
+            <span className="font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+              {pendingApprovals.length} chờ duyệt · {openQuestions.length} câu
+              hỏi mở
+            </span>
+          </div>
+        </div>
+
+        {totalPending === 0 ? (
+          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-5 py-6 text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
             <CheckCircle2
               className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400"
               aria-hidden="true"
             />
             <span>
-              Bàn Chủ Studio đã thông thoáng — toàn bộ thẻ chờ duyệt và câu hỏi nóng đã được quyết định. Bạn có thể bấm{' '}
-              <strong>“Trình duyệt &amp; Chuyển ghế”</strong> trên bất kỳ việc nào ở Khu C để đẩy kết quả lên bàn chủ duyệt.
+              Tất cả thẻ duyệt và câu hỏi nóng đã được xử lý gọn gàng.
             </span>
           </div>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-4 p-4 sm:p-5 lg:grid-cols-12">
-          <div
-            className={`space-y-4 ${
-              openQuestions.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'
-            }`}
-          >
-            {pendingApprovals.map((approval) => {
-              const sourceJob =
-                jobs.find((j) => j.id === approval.sourceJobId) ?? null;
-              return (
-                <ApprovalCard
-                  key={approval.id}
-                  approval={approval}
-                  sourceJob={sourceJob}
-                  onApproveAndHandoff={onApproveAndHandoff}
-                  onRequestRevision={onRequestRevision}
-                  onTogglePolicyViolationPreview={
-                    onTogglePolicyViolationPreview
-                  }
-                />
-              );
-            })}
-          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            {pendingApprovals.length > 0 && (
+              <div
+                className={`flex flex-col gap-4 ${
+                  openQuestions.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'
+                }`}
+              >
+                {pendingApprovals.map((approval) => {
+                  const sourceJob =
+                    jobs.find((j) => j.id === approval.sourceJobId) ?? null;
+                  return (
+                    <ApprovalSummaryCard
+                      key={approval.id}
+                      approval={approval}
+                      sourceJob={sourceJob}
+                      onQuickApprove={async (apr) => {
+                        await onApproveAndHandoff({
+                          approvalId: apr.id,
+                          targetRoleKey: apr.suggestedNextRoleKey,
+                          overrideBrief: apr.suggestedNextBrief,
+                          autoStart: true,
+                        });
+                      }}
+                      onOpenInspect={(apr) => setInspectingApprovalId(apr.id)}
+                      onOpenRevision={(apr) => {
+                        setRevisingApprovalId(apr.id);
+                        setRevisionFeedback('');
+                        setRevisionError(null);
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            )}
 
-          {openQuestions.length > 0 && (
-            <div
-              className={`space-y-4 ${
-                pendingApprovals.length > 0 ? 'lg:col-span-5' : 'lg:col-span-12'
-              }`}
-            >
-              {openQuestions.map((q) => {
-                const relatedJob = jobs.find((j) => j.id === q.jobId) ?? null;
-                return (
-                  <QuestionCard
-                    key={q.id}
-                    question={q}
-                    relatedJob={relatedJob}
-                    onAnswerQuestion={onAnswerQuestion}
-                  />
-                );
-              })}
+            {openQuestions.length > 0 && (
+              <div
+                className={`space-y-4 ${
+                  pendingApprovals.length > 0
+                    ? 'lg:col-span-5'
+                    : 'lg:col-span-12'
+                }`}
+              >
+                {openQuestions.map((q) => {
+                  const relatedJob =
+                    jobs.find((j) => j.id === q.jobId) ?? null;
+                  return (
+                    <QuestionCard
+                      key={q.id}
+                      question={q}
+                      relatedJob={relatedJob}
+                      onAnswerQuestion={onAnswerQuestion}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Boss Review & Handoff Slide-Over Drawer */}
+      <SlideDrawer
+        isOpen={Boolean(inspectingApproval)}
+        onClose={() => setInspectingApprovalId(null)}
+        title={inspectingApproval?.title ?? 'Xem & Nghe thử trước khi duyệt'}
+        subtitle={
+          inspectingApproval
+            ? `Từ ${SEAT_BY_KEY[inspectingApproval.fromRoleKey]?.name ?? inspectingApproval.fromRoleKey}`
+            : undefined
+        }
+        widthClass="max-w-2xl"
+        testId="boss-review-drawer"
+        footer={
+          inspectingApproval && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={drawerHasViolation || drawerSubmitting}
+                data-action="approveAndHandoff"
+                data-testid="btn-drawer-confirm-approve"
+                onClick={() => void handleDrawerApprove()}
+                className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#162d4b] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 sm:text-sm dark:bg-sky-600 dark:hover:bg-sky-500 dark:disabled:bg-slate-800"
+              >
+                <span>Duyệt &amp; Chuyển đội thi công</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const id = inspectingApproval.id;
+                  setInspectingApprovalId(null);
+                  setRevisingApprovalId(id);
+                  setRevisionFeedback('');
+                  setRevisionError(null);
+                }}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Yêu cầu sửa</span>
+              </button>
             </div>
-          )}
-        </div>
-      )}
-    </section>
+          )
+        }
+      >
+        {inspectingApproval && (
+          <div className="space-y-5">
+            {/* QA Status & Violation Simulator Toggle */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+              <span
+                className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                  drawerHasViolation
+                    ? 'text-red-700 dark:text-red-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }`}
+              >
+                {drawerHasViolation ? (
+                  <>
+                    <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+                    <span>Cổng QA chặn: {drawerViolations.length} lỗi</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    <span>Cổng Muse QA: Đạt đủ 4/4 luật cứng</span>
+                  </>
+                )}
+              </span>
+
+              {inspectingJob && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onTogglePolicyViolationPreview(
+                      inspectingJob.id,
+                      inspectingHasJobViolation
+                        ? []
+                        : [
+                            {
+                              code: 'RULE_EP2_BGM',
+                              message:
+                                'Tập 2 VI chưa đính kèm track nhạc nền ambient từ đầu.',
+                            },
+                          ]
+                    )
+                  }
+                  className="text-xs font-medium text-[#1E3A5F] hover:underline dark:text-sky-400"
+                >
+                  {inspectingHasJobViolation
+                    ? 'Khôi phục đạt QA'
+                    : 'Thử chặn lỗi QA'}
+                </button>
+              )}
+            </div>
+
+            {drawerHasViolation && (
+              <div
+                role="alert"
+                className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-900 dark:border-red-900/70 dark:bg-red-950/50 dark:text-red-200"
+              >
+                <p className="font-semibold">
+                  POLICY_VIOLATION — Không thể chuyển bàn giao
+                </p>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                  {drawerViolations.map((v) => (
+                    <li key={v.code}>
+                      <code className="font-mono font-bold">{v.code}</code>:{' '}
+                      {v.message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Artifacts: Audio Player + Script Reader + Drive Links */}
+            <div className="space-y-3">
+              <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide dark:text-slate-400">
+                Hiện vật xem &amp; nghe thử ({drawerArtifacts.length})
+              </h3>
+              {drawerArtifacts.map((art) => (
+                <div
+                  key={art.id}
+                  className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950/50"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900/70">
+                    <div className="flex min-w-0 items-center gap-2">
+                      {art.type === 'audio_preview' ? (
+                        <Volume2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                      ) : (
+                        <FileText className="h-4 w-4 shrink-0 text-[#1E3A5F] dark:text-sky-400" aria-hidden="true" />
+                      )}
+                      <span className="truncate font-semibold text-slate-900 dark:text-slate-100">
+                        {art.label}
+                      </span>
+                    </div>
+                    {art.type !== 'audio_preview' && (
+                      <a
+                        href={art.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex shrink-0 items-center gap-1 font-medium text-[#1E3A5F] hover:underline dark:text-sky-400"
+                      >
+                        <span>Mở Drive</span>
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+
+                  <div className="space-y-2.5 p-3.5">
+                    {art.type === 'audio_preview' && (
+                      <audio
+                        controls
+                        preload="metadata"
+                        src={art.url}
+                        aria-label={`Nghe thử ${art.label}`}
+                        className="h-9 w-full"
+                      />
+                    )}
+                    {art.voiceMeta && (
+                      <p className="font-mono text-[11px] text-emerald-800 dark:text-emerald-300">
+                        {art.voiceMeta}
+                      </p>
+                    )}
+                    {art.previewContent && (
+                      <pre className="max-h-56 overflow-y-auto rounded-lg bg-slate-50 p-3 font-sans text-xs leading-relaxed whitespace-pre-wrap text-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                        {art.previewContent}
+                      </pre>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Target Agent B Handoff Configuration */}
+            <div className="space-y-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <label
+                  htmlFor="drawer-target-role"
+                  className="text-xs font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  Chuyển giao sang ghế
+                </label>
+                <select
+                  id="drawer-target-role"
+                  value={drawerTargetRole}
+                  onChange={(e) =>
+                    handleSelectRelayTarget(e.target.value as RoleKey)
+                  }
+                  className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-900 focus:border-[#1E3A5F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  {SEATS.map((seat) => (
+                    <option key={seat.roleKey} value={seat.roleKey}>
+                      {seat.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="drawer-override-brief"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400"
+                >
+                  Chỉ đạo bàn giao cho ghế tiếp nhận
+                </label>
+                <textarea
+                  id="drawer-override-brief"
+                  rows={3}
+                  value={drawerBrief}
+                  onChange={(e) => setDrawerBrief(e.target.value)}
+                  className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#1E3A5F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={drawerAutoStart}
+                  onChange={(e) => setDrawerAutoStart(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-[#1E3A5F]"
+                />
+                <span>Chạy ngay sau khi duyệt bàn giao</span>
+              </label>
+
+              {drawerError && (
+                <p role="alert" className="text-xs font-medium text-red-600">
+                  {drawerError}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+      </SlideDrawer>
+
+      {/* Clean Revision Feedback Popup Modal */}
+      <PopupModal
+        isOpen={Boolean(revisingApproval)}
+        onClose={() => setRevisingApprovalId(null)}
+        title="Gửi yêu cầu chỉnh sửa"
+        subtitle={
+          revisingApproval
+            ? `Trả về ${SEAT_BY_KEY[revisingApproval.fromRoleKey]?.name ?? revisingApproval.fromRoleKey}`
+            : undefined
+        }
+        maxWidthClass="max-w-lg"
+        testId="boss-revision-modal"
+      >
+        {revisingApproval && (
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Gợi ý nhanh
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  REVISION_QUICK_PRESETS[revisingApproval.fromRoleKey] ??
+                  REVISION_QUICK_PRESETS['bien-kich']
+                ).map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() =>
+                      setRevisionFeedback((prev) =>
+                        prev.trim() ? `${prev.trim()}; ${chip}` : chip
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-left text-xs text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <Sparkles className="h-3 w-3 shrink-0 text-amber-600" aria-hidden="true" />
+                    <span>{chip}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="modal-revision-input"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                Nội dung cần chỉnh sửa
+              </label>
+              <textarea
+                id="modal-revision-input"
+                rows={3}
+                value={revisionFeedback}
+                onChange={(e) => setRevisionFeedback(e.target.value)}
+                placeholder="Nhập điểm cần điều chỉnh..."
+                className="mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1E3A5F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+              {revisionError && (
+                <p role="alert" className="mt-1 text-xs text-red-600">
+                  {revisionError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setRevisingApprovalId(null)}
+                className="h-9 rounded-lg px-3.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={revisionSubmitting}
+                data-action="requestRevision"
+                onClick={() => void handleSubmitRevision()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-600 px-4 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Gửi yêu cầu sửa</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </PopupModal>
+    </>
   );
 }

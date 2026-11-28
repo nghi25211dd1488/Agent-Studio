@@ -351,6 +351,18 @@ Từng động tác gấp bột lặp đi lặp lại chậm rãi, ấm áp, đ�
     activeQuestionId: null,
     artifacts: [
       {
+        id: 'art-ep1-en-video',
+        type: 'video',
+        label: 'Video Master 1080p — Ep1 EN (Bản gốc + Bản BGM)',
+        url: 'https://drive.google.com/drive/folders/boring-history-for-sleep',
+        version: 2,
+        createdAt: '2026-11-27T14:20:00Z',
+        previewDurationSec: 2520,
+        voiceMeta: 'EN Master · 1080p24 MP4 · AAC 320kbps · Ambient BGM -18 LUFS',
+        previewContent:
+          '2 bản video Master 1080p đã xuất bản và đồng bộ Google Drive:\n• Ep1_EN_TheMedievalBaker_CleanVoice.mp4 (42 phút)\n• Ep1_EN_TheMedievalBaker_WithAmbientBGM.mp4 (42 phút)',
+      },
+      {
         id: 'art-ep1-en-drive',
         type: 'drive_link',
         label: 'Drive "Boring History for Sleep" — Bản gốc + Bản BGM',

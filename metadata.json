@@ -1,0 +1,8 @@
+{
+  "name": "Agent Studio",
+  "description": "Văn phòng sản xuất nội dung AI — điều phối 5 ghế chuyên trách, bảng việc thời gian thực, quầy tiếp nhận brief và phòng tài nguyên.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
